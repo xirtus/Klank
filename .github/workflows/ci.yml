@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-and-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Run Rust unit tests
+        run: cargo test --lib
+      - name: Check CLI binary
+        run: cargo check --bin klank
+      - name: Build WASM release binary
+        run: cargo build --release --target wasm32-unknown-unknown --lib
+      - name: Verify web studio JS syntax
+        run: |
+          node --check docs/klank-worklet.js
+          node --check docs/klank_tools.js
