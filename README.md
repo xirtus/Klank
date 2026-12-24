@@ -12,8 +12,11 @@ Klank synthesizes drums, cymbals, bells, mallets, hand percussion, and modal syn
   - 4 primary ZDF/TPT resonant modal filters + 4 geometry-driven sympathetic overtone modes (`CircularMembrane`, `KettleMembrane`, `ChladniPlate`, `FreeBar`, `HollowShell`)
   - von Kármán energy-driven membrane tension pitch stiffening & per-voice Bessel radial strike weighting (`J_0..J_3`)
   - Continuous energy-accumulating waveguide with 2D Givens-rotation scattering matrices, 4-stage Schroeder allpass diffuser, parallel combs, nonlinear snare-wire sub-model, and ~25 ms smooth hand choke
-- **Full Expression & Control:** 112 canonical normalized controls, 7 macro shapers (`M1–M7`) with curve/LFO modulation, MPE per-note pitch/pressure/slide, 5-domain deterministic `Wear`, and 12 acoustic stage rooms.
-- **24 Calibrated Factory Presets:** *Maple Snare, Wire Brush Snare, Sub Kick 808, Concert Bass Drum, High Bongo, Studio Conga, Dayan/Mid/Bayan Tabla, Goblet Darbuka, Odaiko Taiko, Tight Hi-Hat, Bronze Crash, Mallet Ride, Cathedral Bell, Iron Cowbell, Double Agogo, Studio Clap, Bead Cabasa, Temple Block, Resonant Can, Pluck Synth Bass, Modal Synth Lead, Kettle Timpani.*
+- **Full Expression & Control:** 115 canonical normalized controls, 7 macro shapers (`M1–M7`) with curve/LFO modulation, MPE per-note pitch/pressure/slide, 5-domain deterministic `Wear`, and 12 acoustic stage rooms.
+- **29 Calibrated Factory Presets:** *Maple Snare, Wire Brush Snare, Sub Kick 808, Concert Bass Drum, High Bongo, Studio Conga, Dayan/Mid/Bayan Tabla, Goblet Darbuka, Odaiko Taiko, Tight Hi-Hat, Bronze Crash, Mallet Ride, Cathedral Bell, Iron Cowbell, Double Agogo, Studio Clap, Bead Cabasa, Temple Block, Resonant Can, Pluck Synth Bass, Modal Synth Lead, Kettle Timpani, Studio Kick, Studio Tom, Open Hi-Hat, Side Stick, Stick Ride.* All sit within about 1 dB of each other in loudness except the two shortest, Bead Cabasa and Side Stick, which are held back by their peaks.
+- **Nothing rings forever:** a ring limit (0.05 to 12 s) fades every voice whatever the settings, each room loses 60 dB in its own decay time, and Auto Level keeps a sound at its volume while you turn its knobs.
+- **Real cymbals are crowds:** a bank of 112 plate modes gives hats, crash and rides their shimmer instead of a few whistling tones.
+- **Eight drum solos:** scores for an eight-drum kit that move the settings while they play. A snare turns to bronze mid-roll, a click roll speeds up until it is a melody, one strike becomes a whole piece.
 - **Browser Studio (`docs/`):** Real-time Rust/WASM `AudioWorklet` (`klank.wasm`), 8-Pad Kit Mode with choke groups, 3D standing-wave membrane pad driven by live Rust telemetry, live FFT spectrum + transient alignment scope, A↔B Morph, constrained Mutate with section locks, Undo/Redo, lookahead 16-step multi-lane sequencer, and one-click **WAV**, **multi-velocity SFZ (`.zip`)**, and **MIDI (`.mid`)** export.
 
 ## Quick Start
@@ -30,6 +33,9 @@ cargo test
 cargo run -- list
 cargo run -- render "Maple Snare" snare.wav --vel 112
 cargo run -- render "Bronze Crash" crash_roll.wav --roll --dur 3.2
+cargo run --release -- solos                       # list the drum solos
+cargo run --release -- solo "Shapeshifter" solo.wav # or a number, or all
+cargo run --release --example audit                 # loudness, decay and tone of every sound
 ```
 
 ### Rebuild `docs/klank.wasm`
@@ -37,6 +43,7 @@ cargo run -- render "Bronze Crash" crash_roll.wav --roll --dur 3.2
 rustup target add wasm32-unknown-unknown
 cargo build --release --target wasm32-unknown-unknown --lib
 cp target/wasm32-unknown-unknown/release/klank.wasm docs/klank.wasm
+node tests/studio.mjs   # the page plays exactly what the engine is tuned to
 ```
 
 ## License

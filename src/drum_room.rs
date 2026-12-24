@@ -1,5 +1,9 @@
-//! Stereo Early Reflections + 8-channel modulated Hadamard Feedback Delay
-//! Network (FDN) modelling a warm wooden concert room / stage ambience.
+//! Drum room: stereo early reflections, then an 8-line modulated Hadamard feedback delay network.
+//!
+//! Two things matter more for drums than for sustained instruments. Every line gets the gain that
+//! makes it lose 60 dB in the room's decay time, so a longer room is never an endless one. And the
+//! input is smeared by allpass filters first, because a dry snare into eight bare delay lines is
+//! heard as separate echoes.
 
 use crate::dsp::{Biquad, DelayLine, OnePole, TWO_PI};
 
@@ -20,18 +24,29 @@ const ER_TAPS: [(f64, f64, f64); 8] = [
     (41.8, -0.14, -0.18),
 ];
 
-pub struct StageAmbience {
+// Input smear per side (ms), allpass gain below.
+const SMEAR_MS: [[f64; 4]; 2] = [[1.31, 2.87, 4.73, 8.17], [1.53, 2.63, 5.11, 7.79]];
+const SMEAR_G: f64 = 0.62;
+
+pub struct DrumRoom {
     fs: f64,
     er_l: DelayLine,
     er_r: DelayLine,
+    smear: [[DelayLine; 4]; 2],
     fdn_delays: [DelayLine; N_FDN],
+    fdn_gain: [f64; N_FDN],
     fdn_lps: [OnePole; N_FDN],
     fdn_hp: Biquad,
     air_lp_l: OnePole,
     air_lp_r: OnePole,
-    last_room_pressure: f64,
     lfo_phase: [f64; N_FDN],
     lfo_rate: [f64; N_FDN],
+    /// Slow values, refreshed every 16 samples: tail line lengths, reflection delays (whole
+    /// samples) and gains per side, and where the dry sound stands.
+    line_d: [f64; N_FDN],
+    er: [[(usize, f64); 8]; 2],
+    dry_gain: (f64, f64),
+    clock: u32,
     pub amount: f64,          // 0.0 (dry) .. 1.0 (lush hall)
     pub room_size: f64,       // 0.3 .. 1.5
     pub damping: f64,         // 0.0 (bright) .. 1.0 (warm/absorbed)
@@ -40,7 +55,7 @@ pub struct StageAmbience {
     pub mic_spread: f64,      // 0.0 (mono) .. 1.0 (wide stereo)
 }
 
-impl StageAmbience {
+impl DrumRoom {
     pub fn new(fs: f64) -> Self {
         let max_er = (fs * 0.08) as usize + 16;
         let max_fdn = (fs * 0.16) as usize + 32;
@@ -62,14 +77,19 @@ impl StageAmbience {
             fs,
             er_l: DelayLine::new(max_er),
             er_r: DelayLine::new(max_er),
+            smear: std::array::from_fn(|_| std::array::from_fn(|_| DelayLine::new((fs * 0.009) as usize + 8))),
             fdn_delays,
+            fdn_gain: [0.0; N_FDN],
             fdn_lps,
             fdn_hp: Biquad::highpass(fs, 110.0, 0.707),
             air_lp_l: OnePole::new(),
             air_lp_r: OnePole::new(),
-            last_room_pressure: 0.0,
             lfo_phase,
             lfo_rate,
+            line_d: [4.0; N_FDN],
+            er: [[(2, 0.0); 8]; 2],
+            dry_gain: (0.0, 0.0),
+            clock: 0,
             amount: 0.45,
             room_size: 0.85,
             damping: 0.52,
@@ -81,7 +101,33 @@ impl StageAmbience {
         s
     }
 
+    /// Seconds for the tail to fall 60 dB. `room_size` comes from `RoomSize`, which spreads its
+    /// rooms' decay times (0.54 s vocal booth to 3.5 s hall) over 0.38..1.48.
+    pub fn decay_s(&self) -> f64 {
+        let size = self.room_size.clamp(0.35, 1.5);
+        0.543 * (3.532_f64 / 0.543).powf((size - 0.38) / 1.10)
+    }
+
+    /// Silence the room at once (new preset, panic).
+    pub fn clear(&mut self) {
+        self.er_l.clear();
+        self.er_r.clear();
+        for dl in self.fdn_delays.iter_mut().chain(self.smear.iter_mut().flatten()) {
+            dl.clear();
+        }
+        for lp in &mut self.fdn_lps {
+            lp.reset();
+        }
+        self.fdn_hp.reset();
+        self.air_lp_l.reset();
+        self.air_lp_r.reset();
+    }
+
     pub fn update(&mut self) {
+        let (size, t60) = (self.room_size.clamp(0.35, 1.5), self.decay_s());
+        for (g, ms) in self.fdn_gain.iter_mut().zip(FDN_BASE_MS) {
+            *g = 10.0_f64.powf(-3.0 * ms * 0.001 * size / t60);
+        }
         let fc = 9000.0 * (1.0 - 0.72 * self.damping.clamp(0.0, 1.0));
         for lp in &mut self.fdn_lps {
             lp.set_cutoff(self.fs, fc);
@@ -93,11 +139,30 @@ impl StageAmbience {
         self.air_lp_r.set_cutoff(self.fs, air_fc);
     }
 
-    /// Band-limited acoustic room pressure from the previous sample (for cross-instrument
-    /// sympathetic string coupling).
-    #[inline]
-    pub fn last_room_pressure(&self) -> f64 {
-        self.last_room_pressure
+    fn wet(&self) -> f64 {
+        (self.amount * (0.65 + 0.55 * self.source_distance.clamp(0.0, 1.0))).clamp(0.0, 1.0)
+    }
+
+    fn move_walls(&mut self) {
+        let size = self.room_size.clamp(0.35, 1.5);
+        let ang = self.source_angle.clamp(-1.0, 1.0);
+        let dist = self.source_distance.clamp(0.0, 1.0);
+        for i in 0..N_FDN {
+            self.lfo_phase[i] = (self.lfo_phase[i] + 16.0 * TWO_PI * self.lfo_rate[i] / self.fs) % TWO_PI;
+            self.line_d[i] = (FDN_BASE_MS[i] * 0.001 * size * self.fs + 3.5 * self.lfo_phase[i].sin()).max(4.0);
+        }
+        // Angle shifts the left and right walls' delays and gains; distance adds pre-delay
+        for (idx, &(ms, gl, gr)) in ER_TAPS.iter().enumerate() {
+            for (side, gain, to) in [(0, gl, -1.0), (1, gr, 1.0)] {
+                let wall = if idx % 2 == 0 { ang * 1.8 * to } else { ang * -1.8 * to };
+                let d = ((ms * size + wall + dist * 2.5) * 0.001 * self.fs).max(2.0);
+                self.er[side][idx] = (d.round() as usize, gain * 0.42 * (1.0 + 0.22 * ang * to).clamp(0.55, 1.35));
+            }
+        }
+        // The dry sound pans with the angle and fades with distance
+        let dry = ((1.0 - 0.35 * self.wet()) * (1.0 - 0.30 * dist)).max(0.35) * 1.41421356;
+        let pan = (ang + 1.0) * 0.25 * std::f64::consts::PI;
+        self.dry_gain = (pan.cos() * dry, pan.sin() * dry);
     }
 
     #[inline]
@@ -106,56 +171,42 @@ impl StageAmbience {
             return (in_l, in_r);
         }
 
-        let size = self.room_size.clamp(0.35, 1.5);
+        if self.clock & 15 == 0 {
+            self.move_walls();
+        }
+        self.clock = self.clock.wrapping_add(1);
         self.er_l.write(in_l);
         self.er_r.write(in_r);
 
-        // 1. Pose-dependent Stereo Early Reflections (angle shifts left/right wall delays & gains;
-        //    distance shifts pre-delay and direct-to-reflection ratio).
-        let ang = self.source_angle.clamp(-1.0, 1.0);
-        let dist = self.source_distance.clamp(0.0, 1.0);
-        let mut er_out_l = 0.0;
-        let mut er_out_r = 0.0;
-        for (idx, &(ms, gl, gr)) in ER_TAPS.iter().enumerate() {
-            let wall_shift = if idx % 2 == 0 { -ang * 1.8 } else { ang * 1.8 };
-            let d_l = ((ms * size + wall_shift + dist * 2.5) * 0.001 * self.fs).max(2.0);
-            let d_r = ((ms * size - wall_shift + dist * 2.5) * 0.001 * self.fs).max(2.0);
-            let g_ang_l = (1.0 - 0.22 * ang).clamp(0.55, 1.35);
-            let g_ang_r = (1.0 + 0.22 * ang).clamp(0.55, 1.35);
-            er_out_l += self.er_l.read_cubic(d_l) * gl * g_ang_l;
-            er_out_r += self.er_r.read_cubic(d_r) * gr * g_ang_r;
-        }
-        er_out_l *= 0.42;
-        er_out_r *= 0.42;
+        // 1. Early reflections off the walls around the drum
+        let [er_out_l, er_out_r] = [(&self.er_l, &self.er[0]), (&self.er_r, &self.er[1])]
+            .map(|(line, taps)| taps.iter().map(|&(d, g)| line.read_int(d) * g).sum::<f64>());
 
         // 2. 8-channel modulated Hadamard FDN tail (stereo-preserving L/R injection)
         let in_l_fdn = in_l + er_out_l * 0.25;
         let in_r_fdn = in_r + er_out_r * 0.25;
         let mono_hp = self.fdn_hp.process(0.5 * (in_l_fdn + in_r_fdn));
         let side_in = 0.5 * (in_l_fdn - in_r_fdn);
-        let feedback = 0.64 + 0.24 * (size - 0.35).clamp(0.0, 1.15) / 1.15;
+        let mut feed = [mono_hp + side_in * 0.65, -(mono_hp - side_in * 0.65)];
+        for ((x, lines), times) in feed.iter_mut().zip(&mut self.smear).zip(&SMEAR_MS) {
+            for (dl, ms) in lines.iter_mut().zip(times) {
+                let old = dl.read_linear(ms * 0.001 * self.fs);
+                let v = *x - SMEAR_G * old;
+                dl.write(v);
+                *x = SMEAR_G * v + old;
+            }
+        }
 
         let mut x = [0.0; N_FDN];
         for i in 0..N_FDN {
-            self.lfo_phase[i] += TWO_PI * self.lfo_rate[i] / self.fs;
-            if self.lfo_phase[i] >= TWO_PI {
-                self.lfo_phase[i] -= TWO_PI;
-            }
-            let mod_samp = 3.5 * self.lfo_phase[i].sin();
-            let d = (FDN_BASE_MS[i] * 0.001 * size * self.fs + mod_samp).max(4.0);
-            x[i] = self.fdn_lps[i].process(self.fdn_delays[i].read_cubic(d));
+            x[i] = self.fdn_lps[i].process(self.fdn_delays[i].read_cubic(self.line_d[i]));
         }
 
         // Fast 8-point orthonormal Hadamard mixing matrix (1 / sqrt(8))
         let mixed = hadamard8(x);
         for i in 0..N_FDN {
             // Even lines favor Left, odd lines favor Right -> natural stereo hall bloom
-            let ch_in = if i % 2 == 0 {
-                mono_hp + side_in * 0.65
-            } else {
-                -(mono_hp - side_in * 0.65)
-            };
-            self.fdn_delays[i].write(mixed[i] * feedback + ch_in * 0.28);
+            self.fdn_delays[i].write(mixed[i] * self.fdn_gain[i] + feed[i % 2] * 0.28);
         }
 
         let tail_l = (x[0] - x[2] + x[4] - x[6]) * 0.32;
@@ -165,14 +216,9 @@ impl StageAmbience {
         // applies ISO air absorption, mic_spread scales stereo width via M/S matrix.
         let air_l = self.air_lp_l.process(in_l);
         let air_r = self.air_lp_r.process(in_r);
-        let wet = (self.amount * (0.65 + 0.55 * dist)).clamp(0.0, 1.0);
-        let dry = ((1.0 - 0.35 * wet) * (1.0 - 0.30 * dist)).max(0.35);
-
-        let pan_ang = (ang + 1.0) * 0.25 * std::f64::consts::PI;
-        let dry_l = air_l * pan_ang.cos() * 1.41421356 * dry;
-        let dry_r = air_r * pan_ang.sin() * 1.41421356 * dry;
-
-        self.last_room_pressure = 0.25 * (er_out_l + er_out_r + tail_l + tail_r) * wet;
+        let wet = self.wet();
+        let dry_l = air_l * self.dry_gain.0;
+        let dry_r = air_r * self.dry_gain.1;
 
         let raw_l = dry_l + (er_out_l * 0.55 + tail_l * 0.65) * wet;
         let raw_r = dry_r + (er_out_r * 0.55 + tail_r * 0.65) * wet;

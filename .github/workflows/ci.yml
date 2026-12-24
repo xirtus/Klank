@@ -14,7 +14,7 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - name: Run Rust unit tests
-        run: cargo test --lib
+        run: cargo test --release --lib
       - name: Check CLI binary
         run: cargo check --bin klank
       - name: Build WASM release binary
@@ -23,3 +23,7 @@ jobs:
         run: |
           node --check docs/klank-worklet.js
           node --check docs/klank_tools.js
+      - name: Web studio plays the engine's sounds
+        run: |
+          cp target/wasm32-unknown-unknown/release/klank.wasm docs/klank.wasm
+          node tests/studio.mjs

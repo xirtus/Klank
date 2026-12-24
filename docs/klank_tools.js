@@ -2,8 +2,8 @@
  * Klank Studio Utilities (`window.KlankTools`).
  *
  * Classic zero-dependency script (works over HTTP and file://) providing:
- *   1. KLANK_CONTROLS (exact 112-control mapping table 0..111 matching Rust KLANK_CONTROLS),
- *      patchToControlPairs(patch), applySnapshotToPatch(patch, values), and KLANK_PRESETS (24 presets).
+ *   1. KLANK_CONTROLS (exact 115-control mapping table 0..114 matching Rust KLANK_CONTROLS),
+ *      patchToControlPairs(patch), applySnapshotToPatch(patch, values), and KLANK_PRESETS (29 presets).
  *   2. LookaheadSequencer — sample-accurate WebAudio lookahead scheduler (BPM, Swing, Flam, Prob, Kit/Solo).
  *   3. PatchHistory — 60-snapshot debounced Undo / Redo stack.
  *   4. morphPatches(patchA, patchB, t) & mutatePatch(patch, amount, locks).
@@ -100,7 +100,7 @@
   }
 
   /* ========================================================================
-     1. KLANK_CONTROLS (112 EXACT RUST KLANK_CONTROLS INDICES 0..111)
+     1. KLANK_CONTROLS (115 EXACT RUST KLANK_CONTROLS INDICES 0..114)
      ======================================================================== */
   function ctrl(index, id, name, group, uiKey, opts, toNorm, fromNorm) {
     return {
@@ -344,9 +344,9 @@
     ),
 
     // --- 39..44: Preset & Physical Mechanics ---
-    ctrl(39, 'preset', 'Preset Index', 'global', 'presetIndex', { min: 0, max: 23, isPresetSelector: true },
-      (p) => clamp((Number.isFinite(p.presetIndex) ? p.presetIndex : 0) / 23, 0, 1),
-      (p, n) => { p.presetIndex = clamp(Math.round(clamp(n, 0, 1) * 23), 0, 23); }
+    ctrl(39, 'preset', 'Preset Index', 'global', 'presetIndex', { min: 0, max: 28, isPresetSelector: true },
+      (p) => clamp((Number.isFinite(p.presetIndex) ? p.presetIndex : 0) / 28, 0, 1),
+      (p, n) => { p.presetIndex = clamp(Math.round(clamp(n, 0, 1) * 28), 0, 28); }
     ),
     ctrl(40, 'modal_geometry', 'Modal Geometry', 'modal', 'modalGeometry', { min: 0, max: 1 },
       (p) => clamp(getParam(p, 'modalGeometry', 0), 0, 1),
@@ -634,6 +634,20 @@
     ...makeModalBandControls(1, 100),
     ...makeModalBandControls(2, 104),
     ...makeModalBandControls(3, 108),
+
+    // --- 112..114: How long, how loud, how much shimmer ---
+    ctrl(112, 'ring_limit', 'Ring Limit', 'mechanics', 'ringLimit', { min: 0.05, max: 12, log: true, unit: 's' },
+      (p) => invLogScale(getParam(p, 'ringLimit', 6), 0.05, 12),
+      (p, n) => { ensurePatchShape(p); p.params.ringLimit = logScale(n, 0.05, 12); }
+    ),
+    ctrl(113, 'auto_level', 'Auto Level', 'performance', 'autoLevel', { min: 0, max: 1 },
+      (p) => (getParam(p, 'autoLevel', 1) >= 0.5 ? 1 : 0),
+      (p, n) => { ensurePatchShape(p); p.params.autoLevel = n >= 0.5 ? 1 : 0; }
+    ),
+    ctrl(114, 'plate_amount', 'Plate Shimmer', 'resonator', 'plateAmount', { min: 0, max: 1 },
+      (p) => clamp(getParam(p, 'plateAmount', 0), 0, 1),
+      (p, n) => { ensurePatchShape(p); p.params.plateAmount = clamp(n, 0, 1); }
+    ),
   ];
 
   const KLANK_CONTROL_BY_ID = Object.create(null);
@@ -648,7 +662,7 @@
 
   /**
    * Convert a UI patch object to an array of `[controlIndex, normValue]` pairs
-   * matching Rust `KLANK_CONTROLS` (0..111).
+   * matching Rust `KLANK_CONTROLS` (0..114).
    * Skips index 39 (`preset`) by default so batch updates don't reset engine state.
    */
   function patchToControlPairs(patch, opts) {
@@ -671,7 +685,7 @@
   }
 
   /**
-   * Apply a Rust control snapshot (`Float32Array` or `number[]` of length up to 112)
+   * Apply a Rust control snapshot (`Float32Array` or `number[]` of length up to 115)
    * onto a UI patch object. Returns the updated patch (or a clone if `opts.clone`).
    */
   function applySnapshotToPatch(patch, values, opts) {
@@ -688,7 +702,7 @@
   }
 
   /**
-   * Exact 24 Rust presets in `KlankPreset::ALL` order, with tags,
+   * Exact 29 Rust presets in `KlankPreset::ALL` order, with tags,
    * default audition MIDI note (matching Rust `KlankPreset::default_note()`),
    * and per-preset M1–M4 macro labels.
    */
@@ -717,6 +731,11 @@
     { index: 21, name: 'Pluck Synth Bass',  tags: ['Electronic', 'Chromatic', 'Hybrid'],defaultNote: 48, macroNames: ['Pluck Vel', 'Filter Sweep', 'Sub Punch', 'Drive'] },
     { index: 22, name: 'Modal Synth Lead',  tags: ['Electronic', 'Chromatic', 'Hybrid'],defaultNote: 60, macroNames: ['Expressive', 'Reso Sweep', 'Matrix Morph', 'Shimmer'] },
     { index: 23, name: 'Kettle Timpani',    tags: ['Drum', 'Skin', 'Chromatic'],        defaultNote: 48, macroNames: ['Mallet Hard', 'Strike Zone', 'Kettle Ring', 'Hall Depth'] },
+    { index: 24, name: 'Studio Kick',       tags: ['Kick', 'Drum', 'Skin'],             defaultNote: 36, macroNames: ['Pedal Force', 'Beater Spot', 'Shell Air', 'Beater Click'] },
+    { index: 25, name: 'Studio Tom',        tags: ['Drum', 'Skin'],                     defaultNote: 45, macroNames: ['Dynamics', 'Rim / Center', 'Head Air', 'Shell Ring'] },
+    { index: 26, name: 'Open Hi-Hat',       tags: ['Metal', 'Cymbal'],                  defaultNote: 60, macroNames: ['Stick Force', 'Bow / Edge', 'Sizzle', 'Alloy Bright'] },
+    { index: 27, name: 'Side Stick',        tags: ['Snare', 'Wood'],                    defaultNote: 60, macroNames: ['Stick Force', 'Rim Spot', 'Wire Buzz', 'Wood Tone'] },
+    { index: 28, name: 'Stick Ride',        tags: ['Metal', 'Cymbal'],                  defaultNote: 60, macroNames: ['Stick Force', 'Bow / Bell', 'Wash', 'Ping'] },
   ];
 
   const KLANK_PRESET_STRINGS = KLANK_PRESETS.map((p) => p.name);
@@ -1608,13 +1627,13 @@
         exp.klank_set_macro_curve(
           slot, m,
           Math.fround(mc.shape || 0),
-          Math.fround(mc.sym !== undefined ? mc.sym : 0.5),
+          Math.fround(clamp(0.5 + (mc.sym || 0) * 0.5, 0, 1)),
           Math.fround(mc.inMin !== undefined ? mc.inMin : 0),
           Math.fround(mc.inMax !== undefined ? mc.inMax : 1),
           Math.fround(mc.outMin !== undefined ? mc.outMin : 0),
           Math.fround(mc.outMax !== undefined ? mc.outMax : 1),
           mc.invert ? 1 : 0,
-          mc.mode === 'LFO' ? 1 : 0,
+          mc.mode === 'LFO' && mc.enabled ? 1 : 0,
           Math.fround(mc.lfoRate !== undefined ? mc.lfoRate : 1.5),
           Math.fround(mc.lfoDepth !== undefined ? mc.lfoDepth : 0)
         );
@@ -1977,6 +1996,30 @@
     exportMidiPattern,
   };
 
+  /**
+   * Read every factory sound and drum solo out of `klank.wasm`: the engine is the one place where
+   * they are tuned and written, so the page shows and plays the same numbers.
+   * Returns `{ snapshots, solos }`: one `Float32Array` of controls per preset, one score per solo.
+   */
+  async function readFactory(wasmBytes) {
+    const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+    const exp = instance.exports;
+    exp.klank_init(48000);
+    const count = exp.klank_control_count() >>> 0;
+    if (count !== KLANK_CONTROLS.length) {
+      throw new Error('klank.wasm has ' + count + ' controls, the page expects ' + KLANK_CONTROLS.length);
+    }
+    const snapshots = KLANK_PRESETS.map((_, idx) => {
+      exp.klank_load_preset(0, idx);
+      return Float32Array.from({ length: count }, (_, i) => exp.klank_get_control(0, i));
+    });
+    const solos = Array.from({ length: exp.klank_solo_count() }, (_, idx) => {
+      const len = exp.klank_solo_json(idx);
+      return JSON.parse(new TextDecoder().decode(new Uint8Array(exp.memory.buffer, exp.klank_solo_json_ptr(), len)));
+    });
+    return { snapshots, solos };
+  }
+
   /* ========================================================================
      PUBLIC API EXPORT
      ======================================================================== */
@@ -1988,6 +2031,7 @@
     KLANK_PRESET_STRINGS,
     patchToControlPairs,
     applySnapshotToPatch,
+    readFactory,
     LookaheadSequencer,
     PatchHistory,
     morphPatches,

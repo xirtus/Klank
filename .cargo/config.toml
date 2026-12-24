@@ -1,0 +1,3 @@
+# The cymbal bank works four modes at a time; every current browser has WASM SIMD.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

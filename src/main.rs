@@ -3,6 +3,8 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::process;
 
+use klank::kit::Kit;
+use klank::solo::{solos, SoloPlayer};
 use klank::{preset_by_name, Klank, KlankPreset, PmsInstrument, Wear};
 
 fn write_wav_stereo_16(path: &str, left: &[f32], right: &[f32], sample_rate: u32) -> std::io::Result<()> {
@@ -37,7 +39,9 @@ fn usage() {
         "klank — Pure-Rust Modal & Waveguide Percussion Synthesizer\n\n\
          USAGE:\n  \
            klank list\n  \
-           klank render <preset> [out.wav] [--note N] [--vel 1..127] [--dur SEC] [--strike 0..1] [--wear 0..1] [--roll] [--sr HZ]"
+           klank render <preset> [out.wav] [--note N] [--vel 1..127] [--dur SEC] [--strike 0..1] [--wear 0..1] [--roll] [--sr HZ]\n  \
+           klank solos\n  \
+           klank solo <number|name|all> [out.wav|folder] [--sr HZ]"
     );
 }
 
@@ -54,6 +58,12 @@ fn main() {
                 println!("{:02}  {:<20} (default note {})", i, p.name(), p.default_note());
             }
         }
+        "solos" => {
+            for (i, (name, about, _)) in solos().iter().enumerate() {
+                println!("{}  {name:<20} {about}", i + 1);
+            }
+        }
+        "solo" => render_solos(&args[1..]),
         "render" => {
             if args.len() < 2 {
                 usage();
@@ -66,7 +76,7 @@ fn main() {
                 .and_then(|i| KlankPreset::ALL.get(i).copied())
                 .or_else(|| preset_by_name(preset_arg))
                 .unwrap_or_else(|| {
-                    eprintln!("Unknown preset '{preset_arg}'. Run `klank list` to inspect all 24 presets.");
+                    eprintln!("Unknown preset '{preset_arg}'. Run `klank list` to inspect all presets.");
                     process::exit(1);
                 });
 
@@ -187,5 +197,52 @@ fn render_chunked(engine: &mut Klank, l: &mut [f32], r: &mut [f32]) {
         let end = (pos + 128).min(l.len());
         engine.render_stereo(&mut l[pos..end], &mut r[pos..end]);
         pos = end;
+    }
+}
+
+fn render_solos(args: &[String]) {
+    let die = |msg: String| -> ! {
+        eprintln!("{msg}");
+        process::exit(1);
+    };
+    let Some(which) = args.first() else { return usage() };
+    let mut sr = 48_000_u32;
+    let mut out = None;
+    let mut rest = args[1..].iter();
+    while let Some(a) = rest.next() {
+        if a == "--sr" {
+            sr = rest.next().and_then(|v| v.parse().ok()).unwrap_or(sr).clamp(8_000, 192_000);
+        } else {
+            out = Some(a.clone());
+        }
+    }
+    let slug = |name: &str| name.to_ascii_lowercase().replace(' ', "-");
+    let all = which == "all";
+    let mut found = false;
+    for (i, (name, _, make)) in solos().iter().enumerate() {
+        if !(all || which.parse() == Ok(i + 1) || slug(which) == slug(name)) {
+            continue;
+        }
+        found = true;
+        let file = format!("{}-{}.wav", i + 1, slug(name));
+        let path = match &out {
+            Some(dir) if all => format!("{dir}/{file}"),
+            Some(path) => path.clone(),
+            None => file,
+        };
+        let mut kit = Kit::new(sr as f64);
+        let mut player = SoloPlayer::start(make(), &mut kit);
+        let n = (player.solo().seconds * sr as f64) as usize;
+        let (mut l, mut r) = (vec![0.0_f32; n], vec![0.0_f32; n]);
+        for (a, b) in l.chunks_mut(128).zip(r.chunks_mut(128)) {
+            player.render(&mut kit, a, b);
+        }
+        if let Err(e) = write_wav_stereo_16(&path, &l, &r, sr) {
+            die(format!("Failed to write '{path}': {e}"));
+        }
+        println!("{name}: {:.1} s -> {path}", n as f64 / sr as f64);
+    }
+    if !found {
+        die(format!("No solo '{which}'. Run `klank solos` to see them."));
     }
 }
