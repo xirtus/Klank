@@ -3033,7 +3033,7 @@ html, body {
     activeSnap: 'A',
     morphT: 0,
     kitMode: false,
-    activeSlot: 0,
+    activeSlot: 1,
     kitSlots: KIT_DEFAULTS.map(k => ({
       presetIndex: k.presetIndex,
       patch: deepClone(FACTORY_PRESETS[k.presetIndex]),
@@ -5741,6 +5741,10 @@ html, body {
   // Put the solo's drums on the pads and its score on the canvas.
   function showSolo(idx) {
     const score = solo.scores[idx];
+    if (!solo.ownKit) {
+      state.kitSlots[state.activeSlot].patch = state.patch;
+      solo.ownKit = { slots: state.kitSlots.map(ks => ({ ...ks, patch: deepClone(ks.patch) })), active: state.activeSlot };
+    }
     Object.assign(solo, { idx, seconds: 0, at: performance.now(), nextHit: 0, lastWave: [], picture: null });
     state.kitMode = true;
     document.getElementById('btnModeSolo').classList.remove('active');
@@ -5767,11 +5771,14 @@ html, body {
     if (seconds < 0) {
       solo.idx = -1;
       document.getElementById('btnSoloStop').disabled = true;
-      document.getElementById('soloCue').textContent = 'The kit is still set up. Your turn.';
+      document.getElementById('soloCue').textContent = 'Your own kit is back on the pads. Your turn.';
       document.getElementById('soloMoves').innerHTML = '';
       document.querySelectorAll('.solo-btn').forEach(b => b.classList.remove('active'));
-      state.kitSlots.forEach((ks, i) => { ks.muted = false; synth.syncSlotMetaToWasm(i); });
-      applyPatchToUI(true);
+      const own = solo.ownKit;
+      solo.ownKit = null;
+      state.kitSlots.forEach((ks, i) => Object.assign(ks, own.slots[i]));
+      openSlot(own.active);
+      synth.syncFullKitToWasm();
     }
   }
 

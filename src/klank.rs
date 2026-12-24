@@ -3516,12 +3516,12 @@ impl Klank {
         sp.clamp(0.0, 0.96)
     }
 
-    /// Trigger a percussion hit with an optional exact per-hit radial strike position (`0.0..1.0`).
     /// Voices still sounding.
     pub fn active_voice_count(&self) -> usize {
         self.voices.iter().filter(|v| v.active).count()
     }
 
+    /// Trigger a percussion hit with an optional exact per-hit radial strike position (`0.0..1.0`).
     pub fn trigger_note_at(&mut self, note: u8, velocity: u8, strike_pos: Option<f64>) {
         self.trigger_surface(note, velocity, strike_pos, 0.5, 0.5, 0.0);
     }

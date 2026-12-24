@@ -70,8 +70,8 @@ class KlankProcessor extends AudioWorkletProcessor {
       if (
         typeof exp.klank_init !== 'function' ||
         typeof exp.klank_render !== 'function' ||
-        typeof exp.pms_out_l_ptr !== 'function' ||
-        typeof exp.pms_out_r_ptr !== 'function'
+        typeof exp.klank_out_l_ptr !== 'function' ||
+        typeof exp.klank_out_r_ptr !== 'function'
       ) {
         throw new Error('WASM binary does not export required klank_* / pms_out_* symbols');
       }
@@ -79,8 +79,8 @@ class KlankProcessor extends AudioWorkletProcessor {
       this._exports = exp;
       exp.klank_init(sampleRate);
 
-      this._ptrL = exp.pms_out_l_ptr() >>> 0;
-      this._ptrR = exp.pms_out_r_ptr() >>> 0;
+      this._ptrL = exp.klank_out_l_ptr() >>> 0;
+      this._ptrR = exp.klank_out_r_ptr() >>> 0;
       this._ptrTel = typeof exp.klank_telemetry_ptr === 'function' ? (exp.klank_telemetry_ptr() >>> 0) : 0;
       this._memBuf = null;
       this._refreshViews();

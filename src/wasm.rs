@@ -80,8 +80,20 @@ pub extern "C" fn klank_load_preset(slot: u32, preset_idx: u32) {
 
 #[no_mangle]
 pub extern "C" fn klank_note_on(slot: u32, note: u8, vel: u8, strike_pos: f32) {
+    klank_surface_on(slot, note, vel, strike_pos, 0.5, 0.5, 0.0);
+}
+
+/// A hit with contact brightness and length (0 to 1, 0.5 = the sound's own) and skin stretch in semitones.
+#[no_mangle]
+pub extern "C" fn klank_surface_on(slot: u32, note: u8, vel: u8, strike_pos: f32, color: f32, length: f32, stretch: f32) {
     let pos = (strike_pos.is_finite() && strike_pos >= 0.0).then(|| (strike_pos as f64).min(1.0));
-    unsafe { KLANK_KIT.get_mut() }.note_on(slot as usize, note & 127, vel & 127, pos);
+    unsafe { KLANK_KIT.get_mut() }.surface_on(
+        slot as usize,
+        note & 127,
+        vel & 127,
+        pos,
+        [color.into(), length.into(), stretch.into()],
+    );
 }
 
 #[no_mangle]

@@ -1652,8 +1652,8 @@
 
     const left = new Float32Array(totalSamples);
     const right = new Float32Array(totalSamples);
-    const ptrL = exp.pms_out_l_ptr() >>> 0;
-    const ptrR = exp.pms_out_r_ptr() >>> 0;
+    const ptrL = exp.klank_out_l_ptr() >>> 0;
+    const ptrR = exp.klank_out_r_ptr() >>> 0;
 
     exp.klank_note_on(slot, note, vel, strikePos);
 

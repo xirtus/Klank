@@ -75,6 +75,12 @@ impl Kit {
     }
 
     pub fn note_on(&mut self, slot: usize, note: u8, vel: u8, strike_pos: Option<f64>) {
+        self.surface_on(slot, note, vel, strike_pos, [0.5, 0.5, 0.0]);
+    }
+
+    /// A hit that also says how bright and how long the contact is, and how far the skin is
+    /// stretched in semitones.
+    pub fn surface_on(&mut self, slot: usize, note: u8, vel: u8, strike_pos: Option<f64>, contact: [f64; 3]) {
         let Some(group) = self.slots.get(slot).map(|s| s.choke_group) else { return };
         if vel > 0 && group > 0 {
             for (j, other) in self.slots.iter_mut().enumerate() {
@@ -86,7 +92,8 @@ impl Kit {
             }
         }
         if let Some(eng) = self.engine(slot) {
-            eng.trigger_note_at(note, vel, strike_pos);
+            let [color, length, stretch] = contact;
+            eng.trigger_surface(note, vel, strike_pos, color, length, stretch);
         }
     }
 
