@@ -1109,6 +1109,7 @@ html, body {
 .modal-body { padding: 12px 14px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 10px; }
 
 /* Preset Browser */
+[data-kit-kind].lit { border-color: #f59e0b; color: #fde68a; background: rgba(245, 158, 11, 0.22); }
 .preset-search-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .vril-input {
   background: rgba(5, 8, 15, 0.9);
@@ -1565,13 +1566,13 @@ html, body {
 
     <div class="topbar-group">
       <button class="icon-btn" id="btnPrevPreset" title="Previous Preset">◀</button>
-      <button class="oled-preset-screen" id="btnOpenPresets" title="Open Tag-Filtered Preset Browser (29 Factory Presets)">
+      <button class="oled-preset-screen" id="btnOpenPresets" title="Open Tag-Filtered Preset Browser (34 Factory Presets)">
         <div class="oled-top-row">
           <span class="oled-tag-pill" id="oledPrimaryTag">SNARE</span>
           <span class="oled-cat-tag" id="oledSecondaryTags">Drum · Skin</span>
-          <span class="oled-counter" id="oledCounter">01/29</span>
+          <span class="oled-counter" id="oledCounter">30/34</span>
         </div>
-        <div class="oled-preset-name" id="oledPresetName">Maple Snare</div>
+        <div class="oled-preset-name" id="oledPresetName">Natural Snare</div>
       </button>
       <button class="icon-btn" id="btnNextPreset" title="Next Preset">▶</button>
       <button class="icon-btn disabled" id="btnUndo" title="Undo (Ctrl/Cmd+Z)">↶</button>
@@ -1623,6 +1624,10 @@ html, body {
   <section class="vril-panel kit-strip-panel" id="kitStripPanel">
     <div class="panel-head" style="padding:5px 10px;">
       <span class="panel-title"><span class="panel-dot amber"></span>8-PAD PERCUSSION KIT · MULTI-SLOT ENGINE (C2–G2 / MIDI 36–43)</span>
+      <span style="display:flex;gap:4px;">
+        <button class="vril-btn btn-sm" data-kit-kind="natural" title="Snare and cymbals fitted to a real drum kit">NATURAL</button>
+        <button class="vril-btn btn-sm" data-kit-kind="matrix" title="The digital snare and cymbals">MATRIX</button>
+      </span>
       <span style="font:600 8.5px var(--font-mono);color:var(--muted);" id="kitSlotStatus">ACTIVE SLOT 1/8 · CLICK PAD HEADER TO EDIT · VERTICAL CLICK = VELOCITY</span>
     </div>
     <div class="panel-body" style="padding:7px 8px;">
@@ -2861,7 +2866,19 @@ html, body {
     makePreset('Open Hi-Hat', ['Metal','Cymbal'], ['Stick Force','Bow / Edge','Sizzle','Alloy Bright'], {}),
     makePreset('Side Stick', ['Snare','Wood'], ['Stick Force','Rim Spot','Wire Buzz','Wood Tone'], {}),
     makePreset('Stick Ride', ['Metal','Cymbal'], ['Stick Force','Bow / Bell','Wash','Ping'], {}),
+    // 29..33: the natural kit, fitted to a real drum kit
+    makePreset('Natural Snare', ['Snare','Drum','Skin'], ['Stick Force','Rim / Center','Snare Wire','Shell Ring'], {}),
+    makePreset('Natural Hi-Hat', ['Metal','Cymbal'], ['Stick Force','Bow / Edge','Sizzle','Alloy Bright'], {}),
+    makePreset('Natural Open Hat', ['Metal','Cymbal'], ['Stick Force','Bow / Edge','Sizzle','Alloy Bright'], {}),
+    makePreset('Natural Crash', ['Metal','Cymbal'], ['Stick Force','Bell / Edge','Wash Sustain','Bronze Shimmer'], {}),
+    makePreset('Natural Ride', ['Metal','Cymbal'], ['Stick Force','Bow / Bell','Wash','Ping'], {}),
   ];
+
+  // The first 29 sounds are the Matrix kit. Five of them have a natural twin.
+  const FIRST_NATURAL = 29;
+  FACTORY_PRESETS.forEach((p, i) => p.tags.push(i < FIRST_NATURAL ? 'Matrix' : 'Natural'));
+  const NATURAL_OF = { 0: 29, 11: 30, 26: 31, 12: 32, 28: 33 };
+  const MATRIX_OF = Object.fromEntries(Object.entries(NATURAL_OF).map(([m, n]) => [n, Number(m)]));
 
   const ALL_TAGS = Array.from(new Set(FACTORY_PRESETS.flatMap(p => p.tags))).sort();
 
@@ -3014,22 +3031,22 @@ html, body {
 
   const KIT_DEFAULTS = [
     { presetIndex: 24, midiNote: 36, noteLabel: 'C2', chokeGroup: 0, level: 0.95 }, // Studio Kick
-    { presetIndex: 0, midiNote: 37, noteLabel: 'C#2', chokeGroup: 0, level: 0.9 }, // Maple Snare
-    { presetIndex: 11, midiNote: 38, noteLabel: 'D2', chokeGroup: 1, level: 0.6 }, // Tight Hi-Hat (G1)
-    { presetIndex: 26, midiNote: 39, noteLabel: 'D#2', chokeGroup: 1, level: 0.6 }, // Open Hi-Hat (G1)
+    { presetIndex: 29, midiNote: 37, noteLabel: 'C#2', chokeGroup: 0, level: 0.9 }, // Natural Snare
+    { presetIndex: 30, midiNote: 38, noteLabel: 'D2', chokeGroup: 1, level: 0.6 }, // Natural Hi-Hat (G1)
+    { presetIndex: 31, midiNote: 39, noteLabel: 'D#2', chokeGroup: 1, level: 0.6 }, // Natural Open Hat (G1)
     { presetIndex: 27, midiNote: 40, noteLabel: 'E2', chokeGroup: 0, level: 0.8 }, // Side Stick
     { presetIndex: 25, midiNote: 41, noteLabel: 'F2', chokeGroup: 0, level: 0.9 }, // Studio Tom
-    { presetIndex: 12, midiNote: 42, noteLabel: 'F#2', chokeGroup: 0, level: 0.7 }, // Bronze Crash
-    { presetIndex: 28, midiNote: 43, noteLabel: 'G2', chokeGroup: 0, level: 0.6 }, // Stick Ride
+    { presetIndex: 32, midiNote: 42, noteLabel: 'F#2', chokeGroup: 0, level: 0.7 }, // Natural Crash
+    { presetIndex: 33, midiNote: 43, noteLabel: 'G2', chokeGroup: 0, level: 0.6 }, // Natural Ride
   ];
 
   const patchHistory = createHistory();
 
   const state = {
-    presetIndex: 0,
-    patch: deepClone(FACTORY_PRESETS[0]),
-    snapA: deepClone(FACTORY_PRESETS[0]),
-    snapB: deepClone(FACTORY_PRESETS[1]),
+    presetIndex: FIRST_NATURAL,
+    patch: deepClone(FACTORY_PRESETS[FIRST_NATURAL]),
+    snapA: deepClone(FACTORY_PRESETS[FIRST_NATURAL]),
+    snapB: deepClone(FACTORY_PRESETS[0]),
     activeSnap: 'A',
     morphT: 0,
     kitMode: false,
@@ -5638,7 +5655,29 @@ html, body {
     }
   }
 
+  /** Swap every pad that has a twin in the other kit; pads without one stay. */
+  function chooseKit(kind) {
+    const twin = kind === 'natural' ? NATURAL_OF : MATRIX_OF;
+    pushHistory();
+    state.kitSlots.forEach((ks, slot) => {
+      if (slot === state.activeSlot) ks.presetIndex = state.presetIndex;
+      const idx = twin[ks.presetIndex];
+      if (idx === undefined) return;
+      ks.presetIndex = idx;
+      ks.patch = deepClone(FACTORY_PRESETS[idx]);
+      if (synth.wasmActive) synth.loadPresetInWasm(slot, idx, slot === state.activeSlot);
+    });
+    const ks = state.kitSlots[state.activeSlot];
+    state.presetIndex = ks.presetIndex;
+    state.patch = deepClone(ks.patch);
+    applyPatchToUI(true);
+    renderKitStrip();
+    showToast(kind === 'natural' ? 'Natural kit: snare and cymbals like real drums' : 'Matrix kit: the digital snare and cymbals');
+  }
+
   function renderKitStrip() {
+    const natural = state.kitSlots.some(ks => ks.presetIndex >= FIRST_NATURAL);
+    document.querySelectorAll('[data-kit-kind]').forEach(b => b.classList.toggle('lit', (b.dataset.kitKind === 'natural') === natural));
     const grid = document.getElementById('kitPadGrid');
     if (!grid) return;
     grid.innerHTML = state.kitSlots.map((ks, i) => `
@@ -6706,6 +6745,7 @@ html, body {
     });
 
     // Preset nav & browser
+    document.querySelectorAll('[data-kit-kind]').forEach(b => b.addEventListener('click', () => chooseKit(b.dataset.kitKind)));
     document.getElementById('btnPrevPreset').addEventListener('click', () => loadFactoryPreset(state.presetIndex - 1));
     document.getElementById('btnNextPreset').addEventListener('click', () => loadFactoryPreset(state.presetIndex + 1));
     document.getElementById('btnOpenPresets').addEventListener('click', () => { renderPresetBrowser(); openModal('modalPresets'); });
@@ -7059,7 +7099,7 @@ html, body {
   loadSeqPattern('snare');
   bindAllEvents();
   initWebMidi();
-  loadFactoryPreset(0, false);
+  loadFactoryPreset(FIRST_NATURAL, false);
   updateUndoRedoButtons();
   // Seed a gentle initial ripple on the 3D membrane so it looks alive on load
   triggerWaveImpulse(0.5, 0.5, 0.65);

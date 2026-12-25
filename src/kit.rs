@@ -40,10 +40,10 @@ impl Kit {
             active_slot: 0,
             kit_mode: false,
             slots: [
-                Slot::new(0),  // Maple Snare
+                Slot::new(29), // Natural Snare
                 Slot::new(24), // Studio Kick
-                Slot::new(11), // Tight Hi-Hat
-                Slot::new(12), // Bronze Crash
+                Slot::new(30), // Natural Hi-Hat
+                Slot::new(32), // Natural Crash
                 Slot::new(5),  // Studio Conga
                 Slot::new(4),  // High Bongo
                 Slot::new(14), // Cathedral Bell
