@@ -3,7 +3,7 @@
  *
  * Classic zero-dependency script (works over HTTP and file://) providing:
  *   1. KLANK_CONTROLS (exact 115-control mapping table 0..114 matching Rust KLANK_CONTROLS),
- *      patchToControlPairs(patch), applySnapshotToPatch(patch, values), and KLANK_PRESETS (29 presets).
+ *      patchToControlPairs(patch), applySnapshotToPatch(patch, values), and KLANK_PRESETS (34 presets).
  *   2. LookaheadSequencer — sample-accurate WebAudio lookahead scheduler (BPM, Swing, Flam, Prob, Kit/Solo).
  *   3. PatchHistory — 60-snapshot debounced Undo / Redo stack.
  *   4. morphPatches(patchA, patchB, t) & mutatePatch(patch, amount, locks).
@@ -702,7 +702,7 @@
   }
 
   /**
-   * Exact 29 Rust presets in `KlankPreset::ALL` order, with tags,
+   * Exact 34 Rust presets in `KlankPreset::ALL` order, with tags,
    * default audition MIDI note (matching Rust `KlankPreset::default_note()`),
    * and per-preset M1–M4 macro labels.
    */
@@ -736,6 +736,11 @@
     { index: 26, name: 'Open Hi-Hat',       tags: ['Metal', 'Cymbal'],                  defaultNote: 60, macroNames: ['Stick Force', 'Bow / Edge', 'Sizzle', 'Alloy Bright'] },
     { index: 27, name: 'Side Stick',        tags: ['Snare', 'Wood'],                    defaultNote: 60, macroNames: ['Stick Force', 'Rim Spot', 'Wire Buzz', 'Wood Tone'] },
     { index: 28, name: 'Stick Ride',        tags: ['Metal', 'Cymbal'],                  defaultNote: 60, macroNames: ['Stick Force', 'Bow / Bell', 'Wash', 'Ping'] },
+    { index: 29, name: 'Natural Snare',     tags: ['Snare', 'Drum', 'Skin'], defaultNote: 60, macroNames: ['Stick Force', 'Rim / Center', 'Snare Wire', 'Shell Ring'] },
+    { index: 30, name: 'Natural Hi-Hat',    tags: ['Metal', 'Cymbal'], defaultNote: 60, macroNames: ['Stick Force', 'Bow / Edge', 'Sizzle', 'Alloy Bright'] },
+    { index: 31, name: 'Natural Open Hat',  tags: ['Metal', 'Cymbal'], defaultNote: 60, macroNames: ['Stick Force', 'Bow / Edge', 'Sizzle', 'Alloy Bright'] },
+    { index: 32, name: 'Natural Crash',     tags: ['Metal', 'Cymbal'], defaultNote: 60, macroNames: ['Stick Force', 'Bell / Edge', 'Wash Sustain', 'Bronze Shimmer'] },
+    { index: 33, name: 'Natural Ride',      tags: ['Metal', 'Cymbal'], defaultNote: 60, macroNames: ['Stick Force', 'Bow / Bell', 'Wash', 'Ping'] },
   ];
 
   const KLANK_PRESET_STRINGS = KLANK_PRESETS.map((p) => p.name);

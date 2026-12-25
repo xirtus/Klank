@@ -15,13 +15,15 @@
 //!   with 3 absorption sets, 2D XY stage positioning, and source delay modes.
 //! - 7-Macro Expressivity & Modulation Matrix (`M1–M7`) with curve shapers and
 //!   per-macro LFOs, full [`PmsInstrument`] implementation, deterministic 5-domain
-//!   [`Wear`], and 29 calibrated factory presets.
+//!   [`Wear`], and 34 calibrated factory presets: 5 natural drums and the 29 of the Matrix kit.
 
 use std::f64::consts::PI;
 
 use crate::dsp::{Biquad, DcBlocker, DelayLine, OnePole, Rng, TWO_PI, midi_to_hz};
 use crate::instrument::{ControlGroup, ControlSpec, PmsInstrument};
+use crate::drum_body::Body;
 use crate::drum_room::DrumRoom;
+use crate::natural;
 use crate::tuned::tuned;
 use crate::wear::{Wear, WearDomain};
 
@@ -299,11 +301,16 @@ pub enum KlankPreset {
     OpenHiHat,
     SideStick,
     StickRide,
+    NaturalSnare,
+    NaturalHiHat,
+    NaturalOpenHat,
+    NaturalCrash,
+    NaturalRide,
 }
 
 impl KlankPreset {
     /// All factory presets in canonical order.
-    pub const ALL: [KlankPreset; 29] = [
+    pub const ALL: [KlankPreset; 34] = [
         Self::MapleSnare,
         Self::WireBrushSnare,
         Self::SubKick808,
@@ -333,6 +340,11 @@ impl KlankPreset {
         Self::OpenHiHat,
         Self::SideStick,
         Self::StickRide,
+        Self::NaturalSnare,
+        Self::NaturalHiHat,
+        Self::NaturalOpenHat,
+        Self::NaturalCrash,
+        Self::NaturalRide,
     ];
 
     /// Human-readable preset name.
@@ -367,7 +379,30 @@ impl KlankPreset {
             Self::OpenHiHat => "Open Hi-Hat",
             Self::SideStick => "Side Stick",
             Self::StickRide => "Stick Ride",
+            Self::NaturalSnare => "Natural Snare",
+            Self::NaturalHiHat => "Natural Hi-Hat",
+            Self::NaturalOpenHat => "Natural Open Hat",
+            Self::NaturalCrash => "Natural Crash",
+            Self::NaturalRide => "Natural Ride",
         }
+    }
+
+    /// The sound of the Matrix kit that a natural drum keeps silent underneath: its exciters,
+    /// resonators and wires are all there to be turned up. Every other sound is its own.
+    pub const fn matrix(self) -> Self {
+        match self {
+            Self::NaturalSnare => Self::MapleSnare,
+            Self::NaturalHiHat => Self::TightHiHat,
+            Self::NaturalOpenHat => Self::OpenHiHat,
+            Self::NaturalCrash => Self::BronzeCrash,
+            Self::NaturalRide => Self::StickRide,
+            other => other,
+        }
+    }
+
+    /// Whether the sound is a natural drum, played by the modal body in `drum_body.rs`.
+    pub const fn is_natural(self) -> bool {
+        self.matrix() as u8 != self as u8
     }
 
     /// Last calibration step: how much longer (or shorter) than its base patch the sound rings, and
@@ -403,6 +438,7 @@ impl KlankPreset {
             Self::OpenHiHat => (0.330, 0.4),
             Self::SideStick => (1.000, 3.0),
             Self::StickRide => (0.620, -1.8),
+            _ => self.matrix().finish(),
         }
     }
 
@@ -455,6 +491,11 @@ pub fn preset_by_name(name: &str) -> Option<KlankPreset> {
         "openhihat" | "openhat" => Some(KlankPreset::OpenHiHat),
         "sidestick" | "rim" | "rimclick" => Some(KlankPreset::SideStick),
         "stickride" => Some(KlankPreset::StickRide),
+        "naturalsnare" => Some(KlankPreset::NaturalSnare),
+        "naturalhihat" => Some(KlankPreset::NaturalHiHat),
+        "naturalopenhat" => Some(KlankPreset::NaturalOpenHat),
+        "naturalcrash" => Some(KlankPreset::NaturalCrash),
+        "naturalride" => Some(KlankPreset::NaturalRide),
         _ => None,
     }
 }
@@ -1054,6 +1095,7 @@ impl KlankParams {
 
     /// Build calibrated parameters for each of the factory presets.
     pub fn for_preset(preset: KlankPreset) -> Self {
+        let preset = preset.matrix();
         let mut p = Self::base_default();
         match preset {
             KlankPreset::MapleSnare => {
@@ -2108,7 +2150,8 @@ impl KlankParams {
                 p.room_size = RoomSize::StudioRoom;
                 p.ambience_amount = 0.16;
             }
-            KlankPreset::StickRide => {
+            // `matrix()` leaves no natural drum here
+            _ => {
                 // Measured kit ride: 72% above 6 kHz, 457/893 Hz hum under a 2.9-7.5 kHz ping, t30 1.3 s
                 p.imp_level = 0.80;
                 p.noise_level = 0.62;
@@ -3071,8 +3114,64 @@ impl AutoLevel {
     }
 }
 
+/// Impulse and noise level at which the Matrix layer under a natural drum is off (their lowest).
+const LAYER_OFF: f64 = 0.0101;
+/// Main Feedback and strike position at which a natural drum rings and speaks as it was measured.
+const NATURAL_FEEDBACK: f64 = 0.90;
+const NATURAL_SPOT: f64 = 0.40;
+
+/// A drum body and what the player does to it.
+struct Natural {
+    body: Body,
+    /// Pitch of the key struck, and the Main Pitch setting that means "as measured".
+    key: f64,
+    home_hz: f64,
+    /// Pitch and ring the body is laid out for now.
+    laid: (f64, f64),
+    sounding: bool,
+    choking: bool,
+    gain: f64,
+    since_s: f64,
+    /// Follows the output's level.
+    level: f64,
+    spot: (f64, f64),
+}
+
+impl Natural {
+    fn new(preset: KlankPreset, fs: f64, seed: u64) -> Option<Box<Self>> {
+        let body = Body::new(*natural::voice(preset)?, fs, 1.0, 1.0, seed);
+        Some(Box::new(Self {
+            body, key: 1.0, home_hz: 1.0, laid: (1.0, 1.0), sounding: false, choking: false, gain: 1.0, since_s: 0.0, level: 0.0, spot: (0.0, 0.0),
+        }))
+    }
+
+    fn reset(&mut self) {
+        self.body.reset();
+        (self.sounding, self.choking, self.gain, self.level) = (false, false, 1.0, 0.0);
+    }
+
+    fn strike(&mut self, vel: f64, tilt: f64, key: f64, spot: (f64, f64)) {
+        if self.choking || self.gain < 0.5 {
+            self.reset();
+        }
+        self.gain = 1.0;
+        (self.sounding, self.since_s, self.key, self.spot) = (true, 0.0, key, spot);
+        self.body.strike(vel as f32, tilt as f32);
+    }
+
+    /// Lay the modes out for a new pitch or ring time, only when one has moved.
+    fn follow(&mut self, pitch: f64, ring: f64) {
+        let (pitch, ring) = ((pitch * self.key / self.home_hz).clamp(0.2, 5.0), ring.clamp(0.02, 4.0));
+        if (pitch / self.laid.0 - 1.0).abs() > 0.002 || (ring / self.laid.1 - 1.0).abs() > 0.01 {
+            self.laid = (pitch, ring);
+            self.body.tune(pitch as f32, ring as f32);
+        }
+    }
+}
+
 /// Pure-Rust Vibrational Modeling Klank Percussion Synthesizer.
 pub struct Klank {
+    natural: Option<Box<Natural>>,
     fs: f64,
     dt: f64,
     preset: KlankPreset,
@@ -3162,6 +3261,7 @@ impl Klank {
 
         let mut engine = Self {
             fs,
+            natural: Natural::new(preset, fs, seed ^ 0x5B0D),
             dt: 1.0 / fs,
             preset,
             params,
@@ -3238,6 +3338,13 @@ impl Klank {
 
     /// Switch to a new factory preset (resets voices cleanly and updates EQ/room).
     pub fn set_preset(&mut self, preset: KlankPreset) {
+        if preset != self.preset || self.natural.is_none() {
+            // A copy of the generator: loading a sound must not change how the next hit falls
+            self.natural = Natural::new(preset, self.fs, self.rng.clone().next_u64());
+        }
+        if let Some(n) = &mut self.natural {
+            n.reset();
+        }
         self.preset = preset;
         self.params = KlankParams::for_preset(preset);
         self.apply_tuning();
@@ -3269,7 +3376,7 @@ impl Klank {
 
     /// Lay the fine tuning in `tuned.rs` over the preset's design values.
     fn apply_tuning(&mut self) {
-        let t = tuned(self.preset);
+        let t = tuned(self.preset.matrix());
         for &(id, v) in t.controls {
             let known = self.set_control(id, v);
             debug_assert!(known, "{id}");
@@ -3279,6 +3386,34 @@ impl Klank {
         }
         self.params.plate_ref_fb = self.params.modal_bands[3].feedback;
         self.params.output_trim_db += t.trim_db;
+        if self.preset.is_natural() {
+            self.lay_natural();
+        }
+    }
+
+    /// A natural drum: the Matrix layer falls silent and nothing colours what the body plays.
+    fn lay_natural(&mut self) {
+        let p = &mut self.params;
+        (p.imp_level, p.noise_level) = (LAYER_OFF, LAYER_OFF);
+        (p.compression, p.character_timbre) = (0.15, 1);
+        (p.body_gain_db, p.high_boost_gain) = (0.0, 0.0);
+        (p.mic_spread, p.ambience_amount, p.direct_mono) = (1.0, 0.0, false);
+        (p.stage_x, p.time_align_delay, p.source_delay_mode) = (0.0, 0.0, SourceDelayMode::NoDelay);
+        (p.m5_tune, p.m6_resonance, p.m7_timbre) = (0.0, 0.0, 0.0);
+        p.res_feedback = NATURAL_FEEDBACK;
+        p.strike_position = NATURAL_SPOT;
+        p.kb_track_amount = 0.0;
+        p.output_trim_db = match self.preset {
+            KlankPreset::NaturalSnare => 2.0,
+            KlankPreset::NaturalHiHat => 8.5,
+            KlankPreset::NaturalOpenHat => 7.0,
+            KlankPreset::NaturalCrash => 8.5,
+            _ => 7.0,
+        };
+        let home_hz = p.res_pitch_hz;
+        if let Some(n) = &mut self.natural {
+            n.home_hz = home_hz;
+        }
     }
 
     /// Give the plate its own voice: level (dB) and ring time (s) per octave from 64 Hz up.
@@ -3385,6 +3520,9 @@ impl Klank {
 
     /// Hand-grab choke: smoothly damps all active voices (resonator, modals, noise) in ~25 ms.
     pub fn choke(&mut self) {
+        if let Some(n) = &mut self.natural {
+            n.choking = true;
+        }
         for v in &mut self.voices {
             if v.active {
                 v.choking = true;
@@ -3618,6 +3756,14 @@ impl Klank {
             .map(|p| p.clamp(0.0, 0.96))
             .unwrap_or_else(|| (self.current_strike_pos() + self.rng.next_bipolar() * 0.035).clamp(0.0, 0.96));
         let strike_ang = ((self.voice_age_counter as f64 * 2.3999632297) + self.rng.next_bipolar() * 0.25) % TWO_PI; // golden-angle + stochastic spatial spread
+        if let Some(n) = &mut self.natural {
+            // A soft tip or the edge of the drum is brighter than a long contact in the middle
+            let tilt = 5.0 * (strike_r - NATURAL_SPOT) + 6.0 * (unit(color) - 0.5) - 6.0 * (unit(length) - 0.5);
+            n.strike(vel, tilt, modal_pitch_ratio, (strike_r * strike_ang.cos(), strike_r * strike_ang.sin()));
+            if self.params.imp_level <= LAYER_OFF && self.params.noise_level <= LAYER_OFF && self.ext_exciter.is_empty() {
+                return;
+            }
+        }
         let max_active = self.params.voices.clamp(4, 32);
         let pool_size = (max_active + self.params.extra_voices.clamp(2, 4)).min(MAX_VOICES);
         let has_ext = !self.ext_exciter.is_empty() && self.ext_exciter_gain > 1e-5;
@@ -3822,7 +3968,7 @@ impl Klank {
         self.update_macros(n);
 
         // Nothing sounding and every tail gone: cost nothing (a kit keeps eight engines open).
-        let idle = !self.voices.iter().any(|v| v.active);
+        let idle = !self.voices.iter().any(|v| v.active) && !self.natural.as_ref().is_some_and(|n| n.sounding);
         if idle && self.quiet_samples > (self.fs * 0.3) as usize {
             out_l[..n].fill(0.0);
             out_r[..n].fill(0.0);
@@ -3837,6 +3983,12 @@ impl Klank {
             self.glide_ready = true;
         }
         let mut loudest = 0.0_f64;
+        if let Some(n) = &mut self.natural {
+            // A steadier loop rings longer, as in the resonators; Half and Full muffle the drum
+            let muffle = match self.params.res_muffler { MufflerMode::Off => 1.0, MufflerMode::Half => 0.5, MufflerMode::Full => 0.22 };
+            let ring = NATURAL_FEEDBACK.ln() / self.eff_res_feedback.abs().clamp(0.02, 0.998).ln();
+            n.follow(self.params.res_pitch_hz * self.eff_res_pitch_mul, ring * muffle);
+        }
 
         let fs = self.fs;
         let dt = self.dt;
@@ -3922,7 +4074,11 @@ impl Klank {
         let res_dc_norm = 0.5 * (1.0 + (-TWO_PI * 18.0 / fs).exp());
 
         // Compressor parameters (musical drum bus)
-        let comp_amt = params.compression.clamp(0.0, 1.0);
+        // The knob starts at 0.15; under a natural drum that means none
+        let comp_amt = match self.natural {
+            Some(_) => (params.compression - 0.15).max(0.0) / 0.8,
+            None => params.compression.clamp(0.0, 1.0),
+        };
         let comp_thresh = 0.42 - comp_amt * 0.24;
         let comp_ratio = 1.0 + comp_amt * 5.0;
         let comp_att = (-1.0 / (0.0015 * fs)).exp();
@@ -4573,6 +4729,24 @@ impl Klank {
                 }
             }
 
+            if let Some(n) = self.natural.as_mut().filter(|n| n.sounding) {
+                let (l, r) = n.body.frame();
+                n.since_s += dt;
+                if n.choking {
+                    n.gain *= choke_coeff;
+                }
+                if n.since_s > ring_limit {
+                    n.gain *= ring_fade;
+                }
+                let (l, r) = (l as f64 * n.gain, r as f64 * n.gain);
+                sum_l += l;
+                sum_r += r;
+                n.level = n.level * 0.9995 + 0.0005 * (l.abs() + r.abs());
+                if n.level < 1e-6 && n.since_s > 0.3 || n.gain < 1e-4 {
+                    n.reset();
+                }
+            }
+
             // --- 5. FINAL PROCESSING ---
             let (mut fl, mut fr) = if matches!(bypass, MultiBypass::FinalProcBypass | MultiBypass::ExciterModalOnly) {
                 (sum_l, sum_r)
@@ -4692,8 +4866,21 @@ impl Klank {
             self.telemetry_energies[ch] = self.telemetry_energies[ch] * tel_c + e * (1.0 - tel_c);
         }
 
+        if let Some(n) = self.natural.as_ref().filter(|n| n.sounding) {
+            let e = (n.level * 6.0).min(1.0) as f32;
+            for (ch, t) in self.telemetry_energies.iter_mut().enumerate() {
+                *t = t.max(e * (1.0 - 0.08 * ch as f32));
+            }
+        }
+
         // Update per-voice strike telemetry (top 8 active voices for 3D VRIL Resonance Pad)
         let mut s_idx = 0usize;
+        if let Some(n) = self.natural.as_ref().filter(|n| n.sounding) {
+            self.voice_strikes_tel[0] = VoiceStrikeTelemetry {
+                x: n.spot.0 as f32, y: n.spot.1 as f32, energy: (n.level * 6.0).min(1.0) as f32, phase: (n.since_s * 9.0 % 1.0 * TWO_PI) as f32,
+            };
+            s_idx = 1;
+        }
         for v in &self.voices {
             if v.active && s_idx < 8 {
                 let e = (v.res_energy + v.modal_energy_12 + v.modal_energy_34).sqrt().min(1.0) as f32;
@@ -5141,6 +5328,9 @@ impl PmsInstrument for Klank {
     }
 
     fn panic(&mut self) {
+        if let Some(n) = &mut self.natural {
+            n.reset();
+        }
         for v in &mut self.voices {
             v.reset();
         }
@@ -5299,7 +5489,7 @@ mod tests {
 
     #[test]
     fn all_presets_finite_gain_staged_48k_and_96k() {
-        assert_eq!(KlankPreset::ALL.len(), 29);
+        assert_eq!(KlankPreset::ALL.len(), 34);
         let mut out_of_range = Vec::new();
         for &fs in &[48_000.0, 96_000.0] {
             for &preset in &KlankPreset::ALL {
@@ -5961,6 +6151,79 @@ mod tests {
         );
     }
 
+    /// Mean level in dB of a hit on a natural drum after `turn` has set it up, from `a` to `b` seconds.
+    fn natural_level(preset: KlankPreset, a: f64, b: f64, turn: impl Fn(&mut Klank)) -> f64 {
+        let mut k = Klank::new(preset, 48_000.0, 5);
+        k.params.random_velocity = 0.0;
+        turn(&mut k);
+        k.note_on(60, 100);
+        let (mut l, mut r) = (vec![0.0_f32; 96_000], vec![0.0_f32; 96_000]);
+        for (l, r) in l.chunks_mut(128).zip(r.chunks_mut(128)) {
+            k.render_stereo(l, r);
+        }
+        let part = &l[(a * 48_000.0) as usize..(b * 48_000.0) as usize];
+        10.0 * (part.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / part.len() as f64 + 1e-20).log10()
+    }
+
+    #[test]
+    fn natural_drums_follow_the_knobs() {
+        for preset in KlankPreset::ALL.into_iter().filter(|p| p.is_natural()) {
+            let late = |id: &'static str, v: f64| natural_level(preset, 0.15, 0.3, move |k| assert!(k.set_control(id, v), "{id}"));
+            let plain = natural_level(preset, 0.15, 0.3, |_| {});
+            assert!(late("res_feedback", 0.7) < plain - 4.0, "{preset:?}: Main Feedback does not shorten the ring");
+            // A crash is still blooming here, so a muffled one is only part of the way down
+            assert!(late("muffler", 1.0) < plain - 2.5, "{preset:?}: the muffler does nothing");
+            assert!(natural_level(preset, 1.0, 1.9, |k| { k.set_control("ring_limit", 0.3); }) < -75.0, "{preset:?} rings past its limit");
+            let dry = natural_level(preset, 0.0, 0.05, |_| {});
+            let layered = natural_level(preset, 0.0, 0.05, |k| { k.set_control("imp_level", 1.0); k.set_control("noise_level", 1.0); });
+            assert!((layered - dry).abs() > 0.3, "{preset:?}: the Matrix layer underneath stays silent");
+        }
+    }
+
+    #[test]
+    fn natural_drums_reach_each_ear_differently() {
+        for preset in KlankPreset::ALL.into_iter().filter(|p| p.is_natural()) {
+            let (l, r) = render_hit(preset, 48_000.0, 60, 100, 0.4);
+            let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a * b) as f64).sum::<f64>();
+            // The highs alone: a snare's low end does sit in the middle
+            let rough = |x: &[f32]| x.windows(3).skip(2_400).map(|w| w[2] - 2.0 * w[1] + w[0]).collect::<Vec<_>>();
+            let (l, r) = (rough(&l), rough(&r));
+            let alike = dot(&l, &r) / (dot(&l, &l) * dot(&r, &r)).sqrt();
+            assert!(alike.abs() < 0.4, "{preset:?}: both ears hear the same highs ({alike:.2})");
+        }
+    }
+
+    #[test]
+    fn natural_drum_chokes_retunes_and_never_repeats() {
+        let play = |k: &mut Klank, n: usize| {
+            let (mut l, mut r) = (vec![0.0_f32; n], vec![0.0_f32; n]);
+            k.render_stereo(&mut l, &mut r);
+            (l, r)
+        };
+        let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+        let mut k = Klank::new(KlankPreset::NaturalCrash, 48_000.0, 3);
+        k.params.random_velocity = 0.0;
+        k.note_on(60, 100);
+        let (first, other_ear) = play(&mut k, 9_600);
+        let both: f32 = first.iter().zip(&other_ear).map(|(a, b)| a * b).sum::<f32>() / first.len() as f32;
+        assert!((both / (rms(&first) * rms(&other_ear))).abs() < 0.4, "both ears hear the same crash");
+        // Turning the pitch while it rings must not click
+        let step = |x: &[f32]| x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+        let calm = step(&first[4_800..]);
+        for i in 0..40 {
+            k.params.m5_tune = i as f64 / 80.0;
+            assert!(step(&play(&mut k, 128).0) < 3.0 * calm);
+        }
+        k.choke();
+        play(&mut k, 9_600);
+        assert!(rms(&play(&mut k, 1_000).0) < 1e-4, "still ringing after a choke");
+        k.params.m5_tune = 0.0;
+        k.note_on(60, 100);
+        let (again, _) = play(&mut k, 9_600);
+        let same: f32 = first.iter().zip(&again).map(|(a, b)| a * b).sum::<f32>() / first.len() as f32;
+        assert!((same / (rms(&first) * rms(&again))).abs() < 0.5, "two hits came out alike");
+    }
+
     #[test]
     fn full_control_contract_and_helpers() {
         assert_eq!(KLANK_CONTROLS.len(), 115);
@@ -5978,7 +6241,7 @@ mod tests {
         assert!(pd.set_preset_index(28));
         assert_eq!(pd.preset(), KlankPreset::StickRide);
         assert_eq!(pd.preset_index(), 28);
-        assert!(!pd.set_preset_index(29));
+        assert!(!pd.set_preset_index(34));
 
         // Macro shaper helper configures LFO and curve cleanly
         pd.set_macro_shaper(0, 0.5, 0.4, 0.0, 1.0, 0.1, 0.9, false, true, 4.0, 0.5);

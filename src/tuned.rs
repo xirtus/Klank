@@ -454,5 +454,7 @@ pub(crate) const fn tuned(preset: KlankPreset) -> Tuned {
             plate: Some(([-27.7, -57.6, -18.6, -18.1, -50.2, -2.2, 5.7, 12.0], [3.15, 5.46, 5.18, 3.42, 1.41, 3.96, 1.92, 0.59])),
             trim_db: -8.1,
         },
+        // `matrix()` leaves no natural drum here
+        _ => tuned(preset.matrix()),
     }
 }
