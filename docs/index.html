@@ -35,6 +35,8 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+/* A canvas never pushes its box: on a high-density screen it would grow a little every frame */
+canvas { contain: size; aspect-ratio: 1; }
 
 html, body {
   margin: 0;
@@ -544,6 +546,8 @@ html, body {
   cursor: crosshair;
 }
 .resonance-stage canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   display: block;
@@ -985,6 +989,34 @@ html, body {
 }
 .seq-step.flam .seq-step-num { color: #fde68a; }
 
+/* Drum solos */
+.solo-panel { margin-bottom: 8px; }
+.solo-body { display: grid; grid-template-columns: 210px 1fr; gap: 12px; padding: 8px 10px; }
+.solo-list { display: flex; flex-direction: column; gap: 4px; }
+.solo-btn {
+  flex: 1;
+  min-height: 24px;
+  text-align: left;
+  padding: 3px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(5, 9, 18, 0.7);
+  color: var(--text);
+  font: 600 11.5px var(--font-sans);
+  cursor: pointer;
+}
+.solo-btn:hover { border-color: var(--border-hi); }
+.solo-btn.active { border-color: var(--amber); color: #fde68a; background: rgba(var(--amber-rgb), 0.12); }
+.solo-stage { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.solo-cue { font: 600 19px/1.25 var(--font-sans); color: #fff; min-height: 24px; }
+.solo-about { font: 500 11.5px var(--font-sans); color: var(--muted); }
+#canvasSolo { width: 100%; height: 150px; display: block; }
+.solo-moves { display: flex; gap: 14px; min-height: 34px; flex-wrap: wrap; }
+.solo-move { width: 170px; font: 600 11px var(--font-sans); color: var(--muted); }
+.solo-move b { float: right; color: #fde68a; font: 700 11px var(--font-mono); }
+.solo-move i { display: block; height: 5px; margin-top: 4px; border-radius: 3px; background: linear-gradient(90deg, var(--amber) var(--v), rgba(148, 163, 184, 0.2) var(--v)); }
+@media (max-width: 760px) { .solo-body { grid-template-columns: 1fr; } .solo-list { flex-flow: row wrap; } }
+
 /* 2-Octave Mini Keyboard */
 .kbd-wrap {
   position: relative;
@@ -1293,7 +1325,7 @@ html, body {
 }
 .kit-pad-grid {
   display: grid;
-  grid-template-columns: repeat(8, 1fr);
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 6px;
 }
 .kit-pad {
@@ -1533,11 +1565,11 @@ html, body {
 
     <div class="topbar-group">
       <button class="icon-btn" id="btnPrevPreset" title="Previous Preset">◀</button>
-      <button class="oled-preset-screen" id="btnOpenPresets" title="Open Tag-Filtered Preset Browser (24 Factory Presets)">
+      <button class="oled-preset-screen" id="btnOpenPresets" title="Open Tag-Filtered Preset Browser (29 Factory Presets)">
         <div class="oled-top-row">
           <span class="oled-tag-pill" id="oledPrimaryTag">SNARE</span>
           <span class="oled-cat-tag" id="oledSecondaryTags">Drum · Skin</span>
-          <span class="oled-counter" id="oledCounter">01/24</span>
+          <span class="oled-counter" id="oledCounter">01/29</span>
         </div>
         <div class="oled-preset-name" id="oledPresetName">Maple Snare</div>
       </button>
@@ -1598,6 +1630,23 @@ html, body {
     </div>
   </section>
 
+  <!-- ==================== DRUM SOLOS ==================== -->
+  <section class="vril-panel solo-panel" id="soloPanel">
+    <div class="panel-head" style="padding:5px 10px;">
+      <span class="panel-title"><span class="panel-dot amber"></span>DRUM SOLOS · PLAYED LIVE BY THE ENGINE, SETTINGS AND ALL</span>
+      <button class="vril-btn btn-sm" id="btnSoloStop" disabled>■ STOP</button>
+    </div>
+    <div class="panel-body solo-body">
+      <div class="solo-list" id="soloList"><span class="solo-about">The solos load with the Rust engine.</span></div>
+      <div class="solo-stage">
+        <div class="solo-cue" id="soloCue">Pick a solo</div>
+        <div class="solo-about" id="soloAbout">Every hit and every knob move is computed as it sounds. Take over the pads or the knobs whenever you like.</div>
+        <canvas id="canvasSolo"></canvas>
+        <div class="solo-moves" id="soloMoves"></div>
+      </div>
+    </div>
+  </section>
+
   <!-- ==================== MAIN VIEW ==================== -->
   <section class="view-container active" id="viewMain">
     <div class="main-top-grid">
@@ -1651,6 +1700,8 @@ html, body {
           <div class="knob-row" style="margin:-2px 0;">
             <div data-knob="noteReleaseAmt" data-label="Release Amt" data-size="46"></div>
             <div data-knob="wearAmount" data-label="Wear / Age" data-size="46"></div>
+            <div data-knob="ringLimit" data-label="Ring Limit" data-size="46"></div>
+            <div data-knob="autoLevel" data-label="Auto Level" data-size="46"></div>
           </div>
 
           <div class="ctrl-row">
@@ -1923,6 +1974,8 @@ html, body {
           </div>
           <div class="knob-row" style="margin:-2px 0;">
             <div data-knob="micPosition" data-label="Mic Pos" data-size="44"></div>
+            <div data-knob="ringLimit" data-label="Ring Limit" data-size="44"></div>
+            <div data-knob="autoLevel" data-label="Auto Level" data-size="44"></div>
           </div>
           <div class="ctrl-row">
             <span class="ctrl-label">Rev Mod</span>
@@ -2090,6 +2143,7 @@ html, body {
                     <div data-knob="energyPitch12" data-label="Bands 1-2" data-size="45"></div>
                     <div data-knob="energyPitch34" data-label="Bands 3-4" data-size="45"></div>
                     <div data-knob="overtoneAmount" data-label="Overtones" data-size="45"></div>
+                    <div data-knob="plateAmount" data-label="Shimmer" data-size="45"></div>
                   </div>
                 </div>
               </div>
@@ -2424,6 +2478,9 @@ html, body {
     randomVelocity: { min: 0, max: 1, def: 0.08, fmt: v => `${Math.round(v * 100)}%` },
     legatoVelocity: { min: 0, max: 1, def: 0.65, fmt: v => `${Math.round(v * 100)}%` },
     noteReleaseAmt: { min: 0, max: 1, def: 0.35, fmt: v => v.toFixed(2) },
+    ringLimit:      { min: 0.05, max: 12, def: 6, log: true, fmt: v => v < 1 ? `${Math.round(v * 1000)}ms` : `${v.toFixed(1)}s` },
+    autoLevel:      { min: 0, max: 1, def: 1, step: 1, fmt: v => v >= 0.5 ? 'On' : 'Off' },
+    plateAmount:    { min: 0, max: 1, def: 0, fmt: v => `${Math.round(v * 100)}%` },
     wearAmount:     { min: 0, max: 1, def: 0.0,  fmt: v => `${Math.round(v * 100)}%` },
     micPosition:    { min: 0, max: 1, def: 0.36, fmt: v => `${Math.round(v * 100)}%` },
     // Instrument Properties (M5, M6, M7)
@@ -2454,7 +2511,7 @@ html, body {
     noiseDensity:   { min: 0, max: 1, def: 0.85, fmt: v => `${Math.round(v * 100)}%` },
     noiseAttack:    { min: 0.001, max: 0.12, def: 0.003, fmt: v => `${Math.round(v * 1000)}ms` },
     noiseDecay:     { min: 0.02, max: 1.4, def: 0.24, fmt: v => `${Math.round(v * 1000)}ms` },
-    noiseSustain:   { min: 0, max: 1, def: 0.08, fmt: v => `${Math.round(v * 100)}%` },
+    noiseSustain:   { min: 0, max: 1, def: 0, fmt: v => `${Math.round(v * 100)}%` },
     noiseLpfEnergy: { min: 0, max: 1, def: 0.55, fmt: v => `${Math.round(v * 100)}%` },
     noiseEnvAmt:    { min: 0, max: 1, def: 0.42, fmt: v => `${Math.round(v * 100)}%` },
     noiseCutoff:    { min: 180, max: 16000, def: 5200, log: true, fmt: v => v >= 1000 ? `${(v/1000).toFixed(1)}k` : `${Math.round(v)}Hz` },
@@ -2579,7 +2636,7 @@ html, body {
       macros: [
         { val: 0.78, cc: 'Velocity', ch: 'Any', mode: 'CURVE', invert: false, shape: 0, sym: 0, inMin: 0, inMax: 1, outMin: 0, outMax: 1, takeover: 'DIRECT', enabled: true, lfoRate: 1.5, lfoShape: 'Sine', lfoDepth: 0.4, lfoPhase: 0 },
         { val: 0.32, cc: 'CC 1', ch: 'Any', mode: 'CURVE', invert: false, shape: 0, sym: 0, inMin: 0, inMax: 1, outMin: 0, outMax: 1, takeover: 'DIRECT', enabled: true, lfoRate: 0.8, lfoShape: 'Tri', lfoDepth: 0.35, lfoPhase: 0 },
-        { val: 0.58, cc: 'CC 11', ch: 'Any', mode: 'CURVE', invert: false, shape: 0.1, sym: 0, inMin: 0, inMax: 1, outMin: 0, outMax: 1, takeover: 'DIRECT', enabled: true, lfoRate: 2.2, lfoShape: 'Sine', lfoDepth: 0.3, lfoPhase: 0 },
+        { val: 0.58, cc: 'CC 11', ch: 'Any', mode: 'CURVE', invert: false, shape: 0, sym: 0, inMin: 0, inMax: 1, outMin: 0, outMax: 1, takeover: 'DIRECT', enabled: true, lfoRate: 2.2, lfoShape: 'Sine', lfoDepth: 0.3, lfoPhase: 0 },
         { val: 0.38, cc: 'CC 74', ch: 'Any', mode: 'CURVE', invert: false, shape: 0, sym: 0, inMin: 0, inMax: 1, outMin: 0, outMax: 1, takeover: 'PICKUP', enabled: true, lfoRate: 0.5, lfoShape: 'Sine', lfoDepth: 0.5, lfoPhase: 0 },
       ],
       pbRange: 2,
@@ -2798,6 +2855,12 @@ html, body {
       room: { index: 9, absorption: 'Low', y: 0.62 },
       macroVals: [0.76, 0.28, 0.16, 0.5]
     }),
+    // 24..28 have no hand-drawn values here: like the rest they are filled in from klank.wasm
+    makePreset('Studio Kick', ['Kick','Drum','Skin'], ['Pedal Force','Beater Spot','Shell Air','Beater Click'], {}),
+    makePreset('Studio Tom', ['Drum','Skin'], ['Dynamics','Rim / Center','Head Air','Shell Ring'], {}),
+    makePreset('Open Hi-Hat', ['Metal','Cymbal'], ['Stick Force','Bow / Edge','Sizzle','Alloy Bright'], {}),
+    makePreset('Side Stick', ['Snare','Wood'], ['Stick Force','Rim Spot','Wire Buzz','Wood Tone'], {}),
+    makePreset('Stick Ride', ['Metal','Cymbal'], ['Stick Force','Bow / Bell','Wash','Ping'], {}),
   ];
 
   const ALL_TAGS = Array.from(new Set(FACTORY_PRESETS.flatMap(p => p.tags))).sort();
@@ -2950,14 +3013,14 @@ html, body {
   }
 
   const KIT_DEFAULTS = [
-    { presetIndex: 2,  midiNote: 36, noteLabel: 'C2',  chokeGroup: 0, level: 0.92 }, // Sub Kick 808
-    { presetIndex: 0,  midiNote: 37, noteLabel: 'C#2', chokeGroup: 0, level: 0.88 }, // Maple Snare
-    { presetIndex: 11, midiNote: 38, noteLabel: 'D2',  chokeGroup: 1, level: 0.80 }, // Tight Hi-Hat (G1)
-    { presetIndex: 12, midiNote: 39, noteLabel: 'D#2', chokeGroup: 1, level: 0.78 }, // Bronze Crash (G1)
-    { presetIndex: 5,  midiNote: 40, noteLabel: 'E2',  chokeGroup: 0, level: 0.85 }, // Studio Conga
-    { presetIndex: 4,  midiNote: 41, noteLabel: 'F2',  chokeGroup: 0, level: 0.85 }, // High Bongo
-    { presetIndex: 14, midiNote: 42, noteLabel: 'F#2', chokeGroup: 0, level: 0.82 }, // Cathedral Bell
-    { presetIndex: 23, midiNote: 43, noteLabel: 'G2',  chokeGroup: 0, level: 0.88 }, // Kettle Timpani
+    { presetIndex: 24, midiNote: 36, noteLabel: 'C2', chokeGroup: 0, level: 0.95 }, // Studio Kick
+    { presetIndex: 0, midiNote: 37, noteLabel: 'C#2', chokeGroup: 0, level: 0.9 }, // Maple Snare
+    { presetIndex: 11, midiNote: 38, noteLabel: 'D2', chokeGroup: 1, level: 0.6 }, // Tight Hi-Hat (G1)
+    { presetIndex: 26, midiNote: 39, noteLabel: 'D#2', chokeGroup: 1, level: 0.6 }, // Open Hi-Hat (G1)
+    { presetIndex: 27, midiNote: 40, noteLabel: 'E2', chokeGroup: 0, level: 0.8 }, // Side Stick
+    { presetIndex: 25, midiNote: 41, noteLabel: 'F2', chokeGroup: 0, level: 0.9 }, // Studio Tom
+    { presetIndex: 12, midiNote: 42, noteLabel: 'F#2', chokeGroup: 0, level: 0.7 }, // Bronze Crash
+    { presetIndex: 28, midiNote: 43, noteLabel: 'G2', chokeGroup: 0, level: 0.6 }, // Stick Ride
   ];
 
   const patchHistory = createHistory();
@@ -2970,7 +3033,7 @@ html, body {
     activeSnap: 'A',
     morphT: 0,
     kitMode: false,
-    activeSlot: 0,
+    activeSlot: 1,
     kitSlots: KIT_DEFAULTS.map(k => ({
       presetIndex: k.presetIndex,
       patch: deepClone(FACTORY_PRESETS[k.presetIndex]),
@@ -3008,6 +3071,14 @@ html, body {
     signalPulse: 0,
   };
 
+  // The note a sound is tuned at. Pads, the sequencer and the space bar strike it there; only the
+  // keyboard moves the pitch.
+  function homeNote(slot = state.activeSlot) {
+    const idx = slot === state.activeSlot ? state.presetIndex : state.kitSlots[slot].presetIndex;
+    const tools = getTools();
+    return tools && tools.KLANK_PRESETS[idx] ? tools.KLANK_PRESETS[idx].defaultNote : 48;
+  }
+
   function pushHistory(label = null) {
     patchHistory.push(state.patch);
     updateUndoRedoButtons();
@@ -3025,6 +3096,7 @@ html, body {
      ======================================================================== */
   class PercussionSynthEngine {
     constructor() {
+      this.heldStrikes = [];
       this.ctx = null;
       this.voiceBus = null;
       this.masterGain = null;
@@ -3185,6 +3257,7 @@ html, body {
           if (!res.ok) throw new Error('klank.wasm not served');
           this.wasmBytes = await res.arrayBuffer();
         }
+        if (state.engineTable) await state.engineTable;
         const node = new AudioWorkletNode(ctx, 'klank-processor', {
           numberOfInputs: 0,
           numberOfOutputs: 1,
@@ -3211,6 +3284,10 @@ html, body {
         }
       } finally {
         this.wasmConnecting = false;
+        for (const h of this.heldStrikes.splice(0)) {
+          const wait = h.due - performance.now();
+          if (wait > -1500) this.triggerStrike(h.midiNote, h.vel, h.posX, Math.max(0, wait / 1000), h.slot);
+        }
       }
     }
 
@@ -3254,6 +3331,8 @@ html, body {
             }
           }
         }
+      } else if (msg.type === 'soloPosition') {
+        onSoloPosition(msg.seconds);
       } else if (msg.type === 'telemetry') {
         if (msg.modeEnergies) {
           for (let i = 0; i < Math.min(8, msg.modeEnergies.length); i++) {
@@ -3286,14 +3365,14 @@ html, body {
           type: 'loadPreset',
           slot: i,
           presetIndex: isAct ? state.presetIndex : ks.presetIndex,
-          requestSnapshot: isAct,
         });
         this.syncSlotMetaToWasm(i);
         if (ks.extExciterSamples) {
           this.uploadExciterToWasm(i, ks.extExciterSamples, ks.patch.params.extExciterGain || 0.5);
         }
       }
-      this.syncPatchToWasm(state.activeSlot, state.patch);
+      // Then what the player changed: an untouched patch is the engine's own preset already
+      state.kitSlots.forEach((ks, i) => this.syncPatchToWasm(i, i === state.activeSlot ? state.patch : ks.patch));
     }
 
     syncPatchToWasm(slot = state.activeSlot, patch = state.patch) {
@@ -3338,7 +3417,7 @@ html, body {
     syncSlotMetaToWasm(slot) {
       const ks = state.kitSlots[slot];
       if (!ks) return;
-      const pan = ks.patch && ks.patch.room ? clamp((ks.patch.room.x - 0.5) * 2, -1, 1) : 0;
+      const pan = ks.pan || 0; // the place on the stage is a setting of the sound itself
       this.postWasmForce({
         type: 'setSlotMix',
         slot,
@@ -3409,7 +3488,7 @@ html, body {
       const t = clamp(Math.round(timbreIdx), 1, 12);
       const k = (t - 1) * 2.2 + driveExtra * 14;
       for (let i = 0; i < n; i++) {
-        const x = (i * 2) / n - 1;
+        const x = (i * 2) / (n - 1) - 1; // centred, or silence comes out as a constant offset
         if (t <= 2 && driveExtra < 0.05) {
           curve[i] = x;
         } else if (t % 3 === 0) {
@@ -3562,7 +3641,7 @@ html, body {
       const slotLevel = (state.kitMode && ks) ? ks.level : 1.0;
 
       // Random velocity humanization
-      const rnd = (patch.global.randomVelocity || 0) * (Math.random() * 2 - 1) * 0.35;
+      const rnd = (this.wasmActive ? 0 : patch.global.randomVelocity || 0) * (Math.random() * 2 - 1) * 0.35;
       const vel = clamp(velocity + rnd, 0.05, 1.0);
 
       if (posX !== null) {
@@ -3571,8 +3650,8 @@ html, body {
       patch.macros[0].val = vel;
       const strikePos = posX !== null ? clamp(posX, 0, 1) : patch.macros[1].val;
 
-      // Choke-group handling (chokes sibling pads in the same group in both WASM and fallback!)
-      if (state.kitMode && ks && ks.chokeGroup > 0) {
+      // Choke groups of the fallback engine (the Rust kit chokes on the exact sample by itself)
+      if (!this.wasmActive && state.kitMode && ks && ks.chokeGroup > 0) {
         for (let j = 0; j < state.kitSlots.length; j++) {
           if (j !== slot && state.kitSlots[j].chokeGroup === ks.chokeGroup) {
             this.chokeSlot(j);
@@ -3605,10 +3684,16 @@ html, body {
           type: 'noteOn',
           slot,
           note: midiNote,
-          velocity: Math.max(1, Math.round(vel * slotLevel * 127)),
+          velocity: Math.max(1, Math.round(vel * 127)), // the pad level is in the slot mix
           strikePos,
           delayFrames,
         });
+        return;
+      }
+
+      // Still loading: hold the strike for a moment rather than play a different-sounding engine
+      if (this.wasmConnecting) {
+        this.heldStrikes.push({ midiNote, vel, posX, slot, due: performance.now() + timeOffset * 1000 });
         return;
       }
 
@@ -3616,7 +3701,7 @@ html, body {
       const now = ctx.currentTime + Math.max(0, timeOffset);
       const wear = p.wearAmount || 0;
       const wearDetuneCents = wear > 0 ? (Math.random() * 2 - 1) * 18 * wear : 0;
-      const semiTrack = (midiNote - 48) * p.keyTrackAmt + p.keyTrackOffset;
+      const semiTrack = (midiNote - homeNote(slot)) * p.keyTrackAmt + p.keyTrackOffset;
       const semiBend = state.pitchBend * patch.pbRange;
       const baseSemi = p.m5Tune + semiBend + wearDetuneCents / 100;
       const modalTrackWeight = clamp(1.4 - p.keyTrackResModal * 0.8, 0.25, 1.0);
@@ -4186,6 +4271,12 @@ html, body {
       wavePrev.set(waveCurr);
       waveCurr.set(waveNext);
     }
+    // A fast roll keeps adding energy: hold the drawn head inside its frame
+    let top = 0;
+    for (let i = 0; i < waveCurr.length; i++) top = Math.max(top, Math.abs(waveCurr[i]));
+    if (top > 9) {
+      for (let i = 0; i < waveCurr.length; i++) { waveCurr[i] *= 9 / top; wavePrev[i] *= 9 / top; }
+    }
   }
 
   function prepCanvas(canvas) {
@@ -4410,7 +4501,7 @@ html, body {
       const zone = nx < 0.33 ? 'CENTER' : (nx < 0.72 ? 'MID' : 'RIM');
       document.getElementById('hudStrikePos').textContent = `POS (M2): ${nx.toFixed(2)} · ${zone}`;
       document.getElementById('hudStrikeVel').textContent = `VEL (M1): ${ny.toFixed(2)} · ${Math.round(ny * 127)}`;
-      synth.triggerStrike(state.octaveBase + 12, ny, nx);
+      synth.triggerStrike(homeNote(), ny, nx);
     };
     pad.addEventListener('pointerdown', e => {
       pad.setPointerCapture(e.pointerId);
@@ -5515,6 +5606,10 @@ html, body {
       state.kitSlots[state.activeSlot].patch = deepClone(state.patch);
       state.kitSlots[state.activeSlot].presetIndex = state.presetIndex;
     }
+    openSlot(slot);
+  }
+
+  function openSlot(slot) {
     state.activeSlot = slot;
     const ks = state.kitSlots[slot];
     state.presetIndex = ks.presetIndex;
@@ -5585,7 +5680,7 @@ html, body {
         const r = el.getBoundingClientRect();
         const vel = clamp(1 - (e.clientY - r.top) / r.height, 0.22, 1.0);
         const pos = clamp((e.clientX - r.left) / r.width, 0.1, 0.9);
-        const note = state.kitSlots[slot].midiNote;
+        const note = homeNote(slot);
         synth.triggerStrike(note, vel, pos, 0, slot);
       });
     });
@@ -5613,6 +5708,194 @@ html, body {
         synth.syncSlotMetaToWasm(slot);
       });
     });
+  }
+
+  // ---- Drum solos: the engine plays the score, the page shows it ----
+  const solo = { scores: [], idx: -1, seconds: -1, at: 0, nextHit: 0, picture: null };
+
+  function buildSoloList() {
+    const list = document.getElementById('soloList');
+    list.innerHTML = '';
+    solo.scores.forEach((score, i) => {
+      const b = document.createElement('button');
+      b.className = 'solo-btn';
+      b.textContent = score.name;
+      b.title = score.about;
+      b.addEventListener('click', () => playSolo(i));
+      list.appendChild(b);
+    });
+  }
+
+  async function playSolo(idx) {
+    synth.ensureContext();
+    while (synth.wasmConnecting) await new Promise(ok => setTimeout(ok, 30));
+    if (!synth.wasmActive) {
+      showToast('The solos need the Rust engine (open the page over http)');
+      return;
+    }
+    stopSequencer();
+    showSolo(idx);
+    synth.postWasmForce({ type: 'soloStart', index: idx, slots: solo.scores[idx].slots.length });
+  }
+
+  // Put the solo's drums on the pads and its score on the canvas.
+  function showSolo(idx) {
+    const score = solo.scores[idx];
+    if (!solo.ownKit) {
+      state.kitSlots[state.activeSlot].patch = state.patch;
+      solo.ownKit = { slots: state.kitSlots.map(ks => ({ ...ks, patch: deepClone(ks.patch) })), active: state.activeSlot };
+    }
+    Object.assign(solo, { idx, seconds: 0, at: performance.now(), nextHit: 0, lastWave: [], picture: null });
+    state.kitMode = true;
+    document.getElementById('btnModeSolo').classList.remove('active');
+    document.getElementById('btnModeKit').classList.add('active-amber');
+    document.getElementById('kitStripPanel').classList.add('open');
+    state.kitSlots.forEach((ks, i) => {
+      const s = score.slots[i];
+      ks.muted = !s;
+      if (!s) return;
+      ks.presetIndex = s.preset;
+      ks.patch = deepClone(FACTORY_PRESETS[s.preset]);
+      Object.assign(ks, { level: s.gain, pan: s.pan, chokeGroup: s.choke });
+    });
+    openSlot(0);
+    document.querySelectorAll('.solo-btn').forEach((b, i) => b.classList.toggle('active', i === idx));
+    document.getElementById('btnSoloStop').disabled = false;
+    document.getElementById('soloAbout').textContent = score.about;
+  }
+
+  function onSoloPosition(seconds) {
+    if (solo.idx < 0) return;
+    solo.seconds = seconds;
+    solo.at = performance.now();
+    if (seconds < 0) {
+      solo.idx = -1;
+      document.getElementById('btnSoloStop').disabled = true;
+      document.getElementById('soloCue').textContent = 'Your own kit is back on the pads. Your turn.';
+      document.getElementById('soloMoves').innerHTML = '';
+      document.querySelectorAll('.solo-btn').forEach(b => b.classList.remove('active'));
+      const own = solo.ownKit;
+      solo.ownKit = null;
+      state.kitSlots.forEach((ks, i) => Object.assign(ks, own.slots[i]));
+      openSlot(own.active);
+      synth.syncFullKitToWasm();
+    }
+  }
+
+  function controlText(ctl, patch) {
+    const meta = PARAM_META[ctl.uiKey];
+    if (meta && meta.fmt && Number.isFinite(patch.params[ctl.uiKey])) return meta.fmt(patch.params[ctl.uiKey]);
+    const v = ctl.toNorm(patch);
+    if (/_freq$/.test(ctl.id)) return `${Math.round(patch.bands[ctl.id[4]].freq)} Hz`;
+    return `${Math.round(v * 100)}%`;
+  }
+
+  // Everything on the page for one moment of the solo.
+  function showSoloAt(t) {
+    const score = solo.scores[solo.idx];
+    for (; solo.nextHit < score.hits.length && score.hits[solo.nextHit][0] <= t; solo.nextHit++) {
+      const [at, slot, note, vel, pos] = score.hits[solo.nextHit];
+      state.lastStrike = { x: pos, y: vel / 127, time: performance.now(), note };
+      state.signalPulse = 1.0;
+      if (at - (solo.lastWave[slot] ?? -1) > 0.07) {
+        solo.lastWave[slot] = at;
+        triggerWaveImpulse(clamp(pos, 0.06, 0.94), clamp(vel / 127, 0.12, 0.92), vel / 127);
+      }
+      flashKitPad(slot);
+    }
+    const cue = score.cues.filter(c => c[0] <= t).pop();
+    const cueEl = document.getElementById('soloCue');
+    if (cue && cueEl.textContent !== cue[1]) cueEl.textContent = cue[1];
+
+    const moving = score.moves.filter(m => m.t0 <= t && t <= m.t1 + 0.4);
+    const latest = moving[moving.length - 1];
+    if (latest && latest.slot !== state.activeSlot) openSlot(latest.slot);
+    const tools = getTools();
+    // A morph turns dozens of knobs at once: set them all, name the six that travel furthest
+    const valueAt = m => m.from + (m.to - m.from) * clamp((t - m.t0) / Math.max(1e-6, m.t1 - m.t0), 0, 1);
+    for (const m of moving) {
+      const ctl = tools.KLANK_CONTROLS[m.control];
+      ctl.fromNorm(m.slot === state.activeSlot ? state.patch : state.kitSlots[m.slot].patch, valueAt(m));
+      if (m.slot === state.activeSlot) refreshAllKnobs(ctl.uiKey);
+    }
+    document.getElementById('soloMoves').innerHTML = moving.sort((a, b) => Math.abs(b.to - b.from) - Math.abs(a.to - a.from)).slice(0, 6).map(m => {
+      const ctl = tools.KLANK_CONTROLS[m.control];
+      const v = valueAt(m);
+      const patch = m.slot === state.activeSlot ? state.patch : state.kitSlots[m.slot].patch;
+      return `<div class="solo-move">${m.label}<b>${controlText(ctl, patch)}</b><i style="--v:${(v * 100).toFixed(1)}%"></i></div>`;
+    }).join('');
+    drawSoloScore(t);
+  }
+
+  const SOLO_COLORS = ['#38bdf8', '#f59e0b', '#10b981', '#f43f5e', '#a855f7', '#facc15', '#22d3ee', '#fb923c'];
+
+  function drawSoloScore(t) {
+    const cv = document.getElementById('canvasSolo');
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
+    if (!w) return;
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; solo.picture = null; }
+    const score = solo.scores[solo.idx];
+    const left = 104 * dpr, rows = score.slots.length, row = h / rows;
+    const x = sec => left + (w - left - 4 * dpr) * sec / score.seconds;
+    if (!solo.picture) {
+      const pic = solo.picture = document.createElement('canvas');
+      pic.width = w; pic.height = h;
+      const g = pic.getContext('2d');
+      g.font = `600 ${11 * dpr}px ${getComputedStyle(document.body).fontFamily}`;
+      g.textBaseline = 'middle';
+      score.slots.forEach((s, i) => {
+        g.fillStyle = i % 2 ? 'rgba(148,163,184,0.05)' : 'rgba(148,163,184,0.10)';
+        g.fillRect(left, i * row, w - left, row - dpr);
+        g.fillStyle = SOLO_COLORS[i];
+        g.fillText(s.name, 0, (i + 0.5) * row, left - 8 * dpr);
+      });
+      for (const [at, slot, , vel] of score.hits) {
+        const tall = row * 0.85 * (0.15 + 0.85 * vel / 127);
+        g.fillStyle = SOLO_COLORS[slot];
+        g.fillRect(x(at), (slot + 0.5) * row - tall / 2, 2 * dpr, tall);
+      }
+      g.lineWidth = 1.2 * dpr;
+      for (const m of score.moves) {
+        const together = score.moves.filter(o => o.slot === m.slot && o.t0 === m.t0).length;
+        g.strokeStyle = `rgba(255,255,255,${(0.7 / Math.sqrt(together)).toFixed(2)})`;
+        const y = v => (m.slot + 1) * row - 2 * dpr - v * (row - 4 * dpr);
+        g.beginPath(); g.moveTo(x(m.t0), y(m.from)); g.lineTo(x(m.t1), y(m.to)); g.stroke();
+      }
+    }
+    const g = cv.getContext('2d');
+    g.clearRect(0, 0, w, h);
+    g.globalAlpha = 0.45; g.drawImage(solo.picture, 0, 0);
+    const now = Math.max(left, x(t));
+    g.globalAlpha = 1; g.drawImage(solo.picture, 0, 0, now, h, 0, 0, now, h);
+    g.fillStyle = '#fff'; g.fillRect(now, 0, 2 * dpr, h);
+  }
+
+  function initSolos() {
+    document.getElementById('btnSoloStop').addEventListener('click', () => synth.postWasmForce({ type: 'soloStop' }));
+  }
+
+  // The engine is where the sounds are tuned: replace the page's hand-drawn values with its own.
+  async function loadEngineTable() {
+    const tools = getTools();
+    if (!tools || !/^https?:$/.test(location.protocol)) return;
+    try {
+      const res = await fetch('klank.wasm');
+      if (!res.ok) return;
+      synth.wasmBytes = await res.arrayBuffer();
+      const { snapshots, solos } = await tools.readFactory(synth.wasmBytes);
+      snapshots.forEach((values, i) => tools.applySnapshotToPatch(FACTORY_PRESETS[i], values));
+      solo.scores = solos;
+      buildSoloList();
+      if (patchHistory.canUndo()) return; // the player is already at work
+      state.kitSlots.forEach(ks => { ks.patch = deepClone(FACTORY_PRESETS[ks.presetIndex]); });
+      state.patch = deepClone(FACTORY_PRESETS[state.presetIndex]);
+      state.snapA = deepClone(state.patch);
+      state.snapB = deepClone(FACTORY_PRESETS[1]);
+      applyPatchToUI(true);
+    } catch (err) {
+      console.warn('[klank] engine table', err);
+    }
   }
 
   // ---- Lookahead 16-Step Multi-Lane Sequencer ----
@@ -5755,7 +6038,7 @@ html, body {
           if (!effStep || effStep.vel <= 0.05) return;
           const rawStep = state.seqSteps[idx] || effStep;
           const slot = (meta && typeof meta.slot === 'number') ? meta.slot : state.activeSlot;
-          const baseNote = state.kitMode ? state.kitSlots[slot].midiNote : (state.octaveBase + 12);
+          const baseNote = homeNote(slot);
           const note = clamp(baseNote + Math.round(rawStep.pitchOff || 0), 12, 108);
           const vel = effStep.vel > 1 ? effStep.vel / 127 : effStep.vel;
           const pos = typeof effStep.pos === 'number' ? effStep.pos : 0.35;
@@ -5773,7 +6056,7 @@ html, body {
           if (!step || step.vel <= 0.05) return;
           const prob = step.prob !== undefined ? step.prob : 1.0;
           if (prob < 0.999 && Math.random() > prob) return;
-          const baseNote = state.kitMode ? state.kitSlots[state.activeSlot].midiNote : (state.octaveBase + 12);
+          const baseNote = homeNote();
           const note = clamp(baseNote + Math.round(step.pitchOff || 0), 12, 108);
           const pos = step.pos !== undefined ? step.pos : clamp(0.25 + (idx % 4) * 0.12, 0.15, 0.85);
           const d = Math.max(0, delaySec || 0);
@@ -5822,7 +6105,7 @@ html, body {
     for (let i = 0; i < 8; i++) {
       const vel = 0.25 + (i / 7) * 0.75;
       const pos = 0.15 + (i / 7) * 0.65;
-      synth.triggerStrike(state.octaveBase + 12, vel, pos, i * step);
+      synth.triggerStrike(homeNote(), vel, pos, i * step);
     }
     showToast('8-Hit Dynamic Crescendo Roll');
   }
@@ -5996,7 +6279,7 @@ html, body {
   function handleExportMidi() {
     const safeName = state.patch.name.replace(/[^a-z0-9]+/gi, '_').toLowerCase();
     const tools = getTools();
-    const baseNote = state.kitMode ? state.kitSlots[state.activeSlot].midiNote : (state.octaveBase + 12);
+    const baseNote = state.kitMode ? state.kitSlots[state.activeSlot].midiNote : homeNote();
     const midiSteps = state.seqSteps.map(s => ({
       vel: s.vel,
       pos: s.pos,
@@ -6021,7 +6304,7 @@ html, body {
 
   function triggerNoteWithKitRouting(note, vel, posX = null) {
     if (state.kitMode && note >= 36 && note <= 43) {
-      synth.triggerStrike(note, vel, posX, 0, note - 36);
+      synth.triggerStrike(homeNote(note - 36), vel, posX, 0, note - 36);
     } else {
       synth.triggerStrike(note, vel, posX, 0);
     }
@@ -6029,7 +6312,7 @@ html, body {
 
   function releaseNoteWithKitRouting(note) {
     if (state.kitMode && note >= 36 && note <= 43) {
-      synth.sendNoteOff(note, note - 36);
+      synth.sendNoteOff(homeNote(note - 36), note - 36);
     } else {
       synth.sendNoteOff(note, state.activeSlot);
     }
@@ -6243,7 +6526,7 @@ html, body {
     grid.querySelectorAll('.preset-card').forEach(card => {
       card.addEventListener('click', () => {
         loadFactoryPreset(parseInt(card.dataset.presetIdx, 10));
-        synth.triggerStrike(state.octaveBase + 12, 0.85, 0.35);
+        synth.triggerStrike(homeNote(), 0.85, 0.35);
         closeModal('modalPresets');
       });
     });
@@ -6401,7 +6684,7 @@ html, body {
     applyPatchToUI();
     const lockedCount = Object.values(state.sectionLocks).filter(Boolean).length;
     showToast(lockedCount > 0 ? `Mutated ±18% (${lockedCount} locked)` : 'Mutated ±18%');
-    synth.triggerStrike(state.octaveBase + 12, 0.84, 0.35);
+    synth.triggerStrike(homeNote(), 0.84, 0.35);
   }
 
   function bindAllEvents() {
@@ -6529,7 +6812,7 @@ html, body {
 
     // Signal Map, Save, Panic, MIDI, WASM
     document.getElementById('btnSignalMap').addEventListener('click', () => openModal('modalSignalMap'));
-    document.getElementById('btnSignalMapHit').addEventListener('click', () => synth.triggerStrike(state.octaveBase + 12, 0.9, 0.4));
+    document.getElementById('btnSignalMapHit').addEventListener('click', () => synth.triggerStrike(homeNote(), 0.9, 0.4));
     document.getElementById('btnPanic').addEventListener('click', () => synth.panic());
     document.getElementById('midiStatusPill').addEventListener('click', () => { initWebMidi(); showToast('Re-scanning WebMIDI devices...'); });
     document.getElementById('wasmStatusPill').addEventListener('click', () => synth.tryConnectWasm(false));
@@ -6719,7 +7002,7 @@ html, body {
       if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
       if (e.code === 'Space') {
         e.preventDefault();
-        synth.triggerStrike(state.octaveBase + 12, 0.85, 0.35);
+        synth.triggerStrike(homeNote(), 0.85, 0.35);
         return;
       }
       const off = keyMap[e.key.toLowerCase()];
@@ -6757,6 +7040,7 @@ html, body {
       for (let i = 0; i < 4; i++) drawMacroCurveCanvas(document.getElementById(`canvasMidiMap${i}`), i);
     }
     renderSignalMap();
+    if (solo.idx >= 0 && solo.seconds >= 0) showSoloAt(solo.seconds + (performance.now() - solo.at) / 1000);
     requestAnimationFrame(animationLoop);
   }
 
@@ -6779,7 +7063,10 @@ html, body {
   updateUndoRedoButtons();
   // Seed a gentle initial ripple on the 3D membrane so it looks alive on load
   triggerWaveImpulse(0.5, 0.5, 0.65);
+  initSolos();
+  state.engineTable = loadEngineTable();
   requestAnimationFrame(animationLoop);
+  window.KlankStudio = { state, synth, solo, playSolo, showSolo, showSoloAt };
 })();
 </script>
 </body>

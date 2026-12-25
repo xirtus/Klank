@@ -5,7 +5,8 @@
  * Drives multi-slot / kit-mode physical percussion synthesis in 128-sample
  * stereo blocks with sample-accurate event scheduling (`delayFrames`),
  * custom exciter sample upload, macro curves, wear, MPE expression, and
- * periodic modal/strike telemetry streaming back to the main thread.
+ * periodic modal/strike telemetry streaming back to the main thread. Plays the
+ * engine's own drum solos (`soloStart` / `soloStop`), reporting the position.
  *
  * Registration name: 'klank-processor'
  */
@@ -31,6 +32,7 @@ class KlankProcessor extends AudioWorkletProcessor {
     this._pending = [];
     this._eventQueue = [];
     this._blockCount = 0;
+    this._soloOn = false;
 
     this.port.onmessage = (event) => {
       const msg = event.data;
@@ -68,8 +70,8 @@ class KlankProcessor extends AudioWorkletProcessor {
       if (
         typeof exp.klank_init !== 'function' ||
         typeof exp.klank_render !== 'function' ||
-        typeof exp.pms_out_l_ptr !== 'function' ||
-        typeof exp.pms_out_r_ptr !== 'function'
+        typeof exp.klank_out_l_ptr !== 'function' ||
+        typeof exp.klank_out_r_ptr !== 'function'
       ) {
         throw new Error('WASM binary does not export required klank_* / pms_out_* symbols');
       }
@@ -77,8 +79,8 @@ class KlankProcessor extends AudioWorkletProcessor {
       this._exports = exp;
       exp.klank_init(sampleRate);
 
-      this._ptrL = exp.pms_out_l_ptr() >>> 0;
-      this._ptrR = exp.pms_out_r_ptr() >>> 0;
+      this._ptrL = exp.klank_out_l_ptr() >>> 0;
+      this._ptrR = exp.klank_out_r_ptr() >>> 0;
       this._ptrTel = typeof exp.klank_telemetry_ptr === 'function' ? (exp.klank_telemetry_ptr() >>> 0) : 0;
       this._memBuf = null;
       this._refreshViews();
@@ -397,8 +399,27 @@ class KlankProcessor extends AudioWorkletProcessor {
         break;
       }
 
+      case 'soloStart': {
+        this._eventQueue.length = 0;
+        exp.klank_solo_start(msg.index >>> 0);
+        this._soloOn = true;
+        // The solo loaded its own drums: show them on the page.
+        for (let slot = 0; slot < (msg.slots >>> 0); slot++) this._postSnapshot(slot, undefined);
+        break;
+      }
+
+      case 'soloStop': {
+        if (this._soloOn) {
+          exp.klank_solo_stop();
+          this._soloOn = false;
+          this.port.postMessage({ type: 'soloPosition', seconds: -1 });
+        }
+        break;
+      }
+
       case 'panic': {
         this._eventQueue.length = 0;
+        this._soloOn = false;
         if (typeof exp.klank_panic === 'function') {
           exp.klank_panic();
         }
@@ -430,7 +451,14 @@ class KlankProcessor extends AudioWorkletProcessor {
         phase: tel[base + 3],
       };
     }
-    this.port.postMessage({ type: 'telemetry', modeEnergies, strikes });
+    const activeVoices = strikes.filter((s) => s.energy > 0).length;
+    this.port.postMessage({ type: 'telemetry', modeEnergies, strikes, activeVoices });
+  }
+
+  _postSoloPosition() {
+    const seconds = this._exports.klank_solo_position();
+    this._soloOn = seconds >= 0;
+    this.port.postMessage({ type: 'soloPosition', seconds });
   }
 
   process(_inputs, outputs) {
@@ -495,6 +523,7 @@ class KlankProcessor extends AudioWorkletProcessor {
     if (this._blockCount >= TELEMETRY_INTERVAL_BLOCKS) {
       this._blockCount = 0;
       this._postTelemetry();
+      if (this._soloOn) this._postSoloPosition();
     }
 
     return true;

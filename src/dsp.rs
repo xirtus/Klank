@@ -35,10 +35,23 @@ impl DelayLine {
         self.write_pos = 0;
     }
 
+    /// Scale everything stored in the line.
+    pub fn scale(&mut self, g: f64) {
+        for x in &mut self.buf {
+            *x *= g;
+        }
+    }
+
     #[inline]
     pub fn write(&mut self, x: f64) {
         self.buf[self.write_pos] = x;
         self.write_pos = (self.write_pos + 1) & self.mask;
+    }
+
+    /// Read `d` whole samples back.
+    #[inline]
+    pub fn read_int(&self, d: usize) -> f64 {
+        self.buf[self.write_pos.wrapping_sub(d) & self.mask]
     }
 
     /// Read at fractional delay `d >= 1.0` samples behind the most recently
@@ -46,7 +59,7 @@ impl DelayLine {
     #[inline]
     pub fn read_cubic(&self, d: f64) -> f64 {
         let d = d.clamp(1.0, (self.mask - 4) as f64);
-        let d_int = d.floor() as usize;
+        let d_int = d as usize;
         let frac = d - d_int as f64;
 
         // Sample indices around (write_pos - d_int):
@@ -75,7 +88,7 @@ impl DelayLine {
     #[inline]
     pub fn read_linear(&self, d: f64) -> f64 {
         let d = d.clamp(1.0, (self.mask - 2) as f64);
-        let d_int = d.floor() as usize;
+        let d_int = d as usize;
         let frac = d - d_int as f64;
         let i1 = self.write_pos.wrapping_sub(d_int) & self.mask;
         let i2 = i1.wrapping_sub(1) & self.mask;

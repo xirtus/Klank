@@ -4,11 +4,12 @@
 use core::cell::UnsafeCell;
 
 use crate::instrument::PmsInstrument;
-use crate::klank::{Klank, KlankPreset};
+use crate::kit::{Kit, SLOTS as KLANK_SLOTS};
+use crate::klank::Klank;
+use crate::solo::{solos, SoloPlayer};
 use crate::wear::Wear;
 
 const MAX_BLOCK: usize = 128;
-const KLANK_SLOTS: usize = 8;
 const KLANK_MAX_EXCITER_SAMPLES: usize = 48_000;
 const KLANK_TELEMETRY_LEN: usize = 40; // 8 mode energies + 8 * 4 strike telemetry floats
 
@@ -35,77 +36,11 @@ impl<T> WasmCell<T> {
     }
 }
 
-struct KlankSlotState {
-    engine: Option<Klank>,
-    preset_idx: usize,
-    gain: f32,
-    pan: f32,
-    mute: bool,
-    choke_group: u8,
-}
-
-impl KlankSlotState {
-    const fn new(preset_idx: usize) -> Self {
-        Self {
-            engine: None,
-            preset_idx,
-            gain: 1.0,
-            pan: 0.0,
-            mute: false,
-            choke_group: 0,
-        }
-    }
-}
-
-struct KlankKitState {
-    sample_rate: f64,
-    active_slot: usize,
-    kit_mode: bool,
-    slots: [KlankSlotState; KLANK_SLOTS],
-}
-
-impl KlankKitState {
-    const fn new() -> Self {
-        Self {
-            sample_rate: 48_000.0,
-            active_slot: 0,
-            kit_mode: false,
-            slots: [
-                KlankSlotState::new(0),  // Maple Snare
-                KlankSlotState::new(2),  // Sub Kick 808
-                KlankSlotState::new(11), // Tight Hi-Hat
-                KlankSlotState::new(12), // Bronze Crash
-                KlankSlotState::new(5),  // Studio Conga
-                KlankSlotState::new(4),  // High Bongo
-                KlankSlotState::new(14), // Cathedral Bell
-                KlankSlotState::new(23), // Kettle Timpani
-            ],
-        }
-    }
-
-    fn ensure_slot(&mut self, slot: usize) -> Option<&mut Klank> {
-        if slot >= KLANK_SLOTS {
-            return None;
-        }
-        let fs = self.sample_rate;
-        let st = &mut self.slots[slot];
-        if st.engine.is_none() {
-            let preset = KlankPreset::ALL
-                .get(st.preset_idx)
-                .copied()
-                .unwrap_or(KlankPreset::MapleSnare);
-            let seed = 0x4B4C_4E4B_u64.wrapping_add((slot as u64).wrapping_mul(0x9E37_79B9));
-            st.engine = Some(Klank::new(preset, fs, seed));
-        }
-        st.engine.as_mut()
-    }
-}
-
 static OUT_L: WasmCell<[f32; MAX_BLOCK]> = WasmCell::new([0.0; MAX_BLOCK]);
 static OUT_R: WasmCell<[f32; MAX_BLOCK]> = WasmCell::new([0.0; MAX_BLOCK]);
-static KLANK_KIT: WasmCell<KlankKitState> = WasmCell::new(KlankKitState::new());
-static KLANK_TMP_L: WasmCell<[f32; MAX_BLOCK]> = WasmCell::new([0.0; MAX_BLOCK]);
-static KLANK_TMP_R: WasmCell<[f32; MAX_BLOCK]> = WasmCell::new([0.0; MAX_BLOCK]);
+static KLANK_KIT: WasmCell<Kit> = WasmCell::new(Kit::new(48_000.0));
+static KLANK_SOLO: WasmCell<Option<SoloPlayer>> = WasmCell::new(None);
+static KLANK_SCORE: WasmCell<String> = WasmCell::new(String::new());
 static KLANK_TELEMETRY: WasmCell<[f32; KLANK_TELEMETRY_LEN]> =
     WasmCell::new([0.0; KLANK_TELEMETRY_LEN]);
 static KLANK_EXCITER_STAGING: WasmCell<Vec<f32>> = WasmCell::new(Vec::new());
@@ -120,13 +55,10 @@ pub extern "C" fn klank_init(sample_rate: f64) {
     };
     unsafe {
         let kit = KLANK_KIT.get_mut();
-        *kit = KlankKitState::new();
-        kit.sample_rate = fs;
-        kit.ensure_slot(0);
+        *kit = Kit::new(fs);
+        kit.engine(0);
         OUT_L.get_mut().fill(0.0);
         OUT_R.get_mut().fill(0.0);
-        KLANK_TMP_L.get_mut().fill(0.0);
-        KLANK_TMP_R.get_mut().fill(0.0);
         KLANK_TELEMETRY.get_mut().fill(0.0);
     }
 }
@@ -137,57 +69,31 @@ pub extern "C" fn klank_set_active_slot(slot: u32) {
     unsafe {
         let kit = KLANK_KIT.get_mut();
         kit.active_slot = idx;
-        kit.ensure_slot(idx);
+        kit.engine(idx);
     }
 }
 
 #[no_mangle]
 pub extern "C" fn klank_load_preset(slot: u32, preset_idx: u32) {
-    let idx = slot as usize;
-    if idx >= KLANK_SLOTS {
-        return;
-    }
-    let p_idx = (preset_idx as usize).min(KlankPreset::ALL.len() - 1);
-    unsafe {
-        let kit = KLANK_KIT.get_mut();
-        kit.slots[idx].preset_idx = p_idx;
-        if let Some(eng) = kit.ensure_slot(idx) {
-            eng.set_preset_index(p_idx);
-        }
-    }
+    unsafe { KLANK_KIT.get_mut() }.load_preset(slot as usize, preset_idx as usize);
 }
 
 #[no_mangle]
 pub extern "C" fn klank_note_on(slot: u32, note: u8, vel: u8, strike_pos: f32) {
-    let idx = slot as usize;
-    if idx >= KLANK_SLOTS {
-        return;
-    }
-    let n = note & 127;
-    let v = vel & 127;
-    unsafe {
-        let kit = KLANK_KIT.get_mut();
-        if v > 0 {
-            let cg = kit.slots[idx].choke_group;
-            if cg > 0 {
-                for j in 0..KLANK_SLOTS {
-                    if j != idx && kit.slots[j].choke_group == cg {
-                        if let Some(other) = kit.slots[j].engine.as_mut() {
-                            other.choke();
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(eng) = kit.ensure_slot(idx) {
-            let pos = if strike_pos.is_finite() && strike_pos >= 0.0 {
-                Some((strike_pos as f64).clamp(0.0, 1.0))
-            } else {
-                None
-            };
-            eng.trigger_note_at(n, v, pos);
-        }
-    }
+    klank_surface_on(slot, note, vel, strike_pos, 0.5, 0.5, 0.0);
+}
+
+/// A hit with contact brightness and length (0 to 1, 0.5 = the sound's own) and skin stretch in semitones.
+#[no_mangle]
+pub extern "C" fn klank_surface_on(slot: u32, note: u8, vel: u8, strike_pos: f32, color: f32, length: f32, stretch: f32) {
+    let pos = (strike_pos.is_finite() && strike_pos >= 0.0).then(|| (strike_pos as f64).min(1.0));
+    unsafe { KLANK_KIT.get_mut() }.surface_on(
+        slot as usize,
+        note & 127,
+        vel & 127,
+        pos,
+        [color.into(), length.into(), stretch.into()],
+    );
 }
 
 #[no_mangle]
@@ -226,7 +132,7 @@ pub extern "C" fn klank_set_control(slot: u32, ctrl_idx: u32, norm: f32) -> i32 
     }
     unsafe {
         let kit = KLANK_KIT.get_mut();
-        if let Some(eng) = kit.ensure_slot(idx) {
+        if let Some(eng) = kit.engine(idx) {
             if eng.set_control_by_index(ctrl_idx as usize, norm as f64) {
                 if ctrl_idx == 39 {
                     kit.slots[idx].preset_idx = eng.preset_index();
@@ -246,7 +152,7 @@ pub extern "C" fn klank_get_control(slot: u32, ctrl_idx: u32) -> f32 {
     }
     unsafe {
         let kit = KLANK_KIT.get_mut();
-        if let Some(eng) = kit.ensure_slot(idx) {
+        if let Some(eng) = kit.engine(idx) {
             if let Some(v) = eng.get_control_by_index(ctrl_idx as usize) {
                 return v as f32;
             }
@@ -282,7 +188,7 @@ pub extern "C" fn klank_set_macro_curve(
     }
     unsafe {
         let kit = KLANK_KIT.get_mut();
-        if let Some(eng) = kit.ensure_slot(idx) {
+        if let Some(eng) = kit.engine(idx) {
             eng.set_macro_shaper(
                 macro_idx as usize,
                 shape as f64,
@@ -308,7 +214,7 @@ pub extern "C" fn klank_set_wear(slot: u32, amount: f32, seed: u32) {
     }
     unsafe {
         let kit = KLANK_KIT.get_mut();
-        if let Some(eng) = kit.ensure_slot(idx) {
+        if let Some(eng) = kit.engine(idx) {
             let a = (amount as f64).clamp(0.0, 1.0);
             let s = if seed == 0 { 42 } else { seed as u64 };
             eng.set_wear(Wear::new(a, s));
@@ -324,7 +230,7 @@ pub extern "C" fn klank_pitch_bend(slot: u32, val14: u16) {
     }
     unsafe {
         let kit = KLANK_KIT.get_mut();
-        if let Some(eng) = kit.ensure_slot(idx) {
+        if let Some(eng) = kit.engine(idx) {
             eng.pitch_bend(val14.min(16383));
         }
     }
@@ -381,7 +287,7 @@ pub extern "C" fn klank_set_kit_mode(enabled: u32) {
         kit.kit_mode = enabled != 0;
         if kit.kit_mode {
             let active = kit.active_slot;
-            kit.ensure_slot(active);
+            kit.engine(active);
         }
     }
 }
@@ -411,7 +317,7 @@ pub extern "C" fn klank_load_exciter_commit(slot: u32, len: u32, gain: f32) {
         let buf = KLANK_EXCITER_STAGING.get_mut();
         let count = (len as usize).min(buf.len()).min(KLANK_MAX_EXCITER_SAMPLES);
         let kit = KLANK_KIT.get_mut();
-        if let Some(eng) = kit.ensure_slot(idx) {
+        if let Some(eng) = kit.engine(idx) {
             if count > 0 {
                 eng.load_external_exciter(&buf[..count], g);
             } else {
@@ -438,12 +344,8 @@ pub extern "C" fn klank_clear_exciter(slot: u32) {
 #[no_mangle]
 pub extern "C" fn klank_panic() {
     unsafe {
-        let kit = KLANK_KIT.get_mut();
-        for st in &mut kit.slots {
-            if let Some(eng) = st.engine.as_mut() {
-                eng.panic();
-            }
-        }
+        KLANK_SOLO.get_mut().take();
+        KLANK_KIT.get_mut().panic();
         KLANK_TELEMETRY.get_mut().fill(0.0);
     }
 }
@@ -458,40 +360,11 @@ pub extern "C" fn klank_render(n: usize) {
         let out_l = &mut OUT_L.get_mut()[..len];
         let out_r = &mut OUT_R.get_mut()[..len];
         let kit = KLANK_KIT.get_mut();
-        let active = kit.active_slot.min(KLANK_SLOTS - 1);
-
-        if !kit.kit_mode {
-            if let Some(eng) = kit.ensure_slot(active) {
-                eng.render_stereo(out_l, out_r);
-            } else {
-                out_l.fill(0.0);
-                out_r.fill(0.0);
-            }
-        } else {
-            out_l.fill(0.0);
-            out_r.fill(0.0);
-            let tmp_l = &mut KLANK_TMP_L.get_mut()[..len];
-            let tmp_r = &mut KLANK_TMP_R.get_mut()[..len];
-            for st in &mut kit.slots {
-                if st.mute || st.gain <= 1e-5 {
-                    continue;
-                }
-                if let Some(eng) = st.engine.as_mut() {
-                    eng.render_stereo(tmp_l, tmp_r);
-                    let ang = (st.pan * 0.5 + 0.5) * core::f32::consts::FRAC_PI_2;
-                    let gl = st.gain * ang.cos() * 1.4142135;
-                    let gr = st.gain * ang.sin() * 1.4142135;
-                    for i in 0..len {
-                        out_l[i] += tmp_l[i] * gl;
-                        out_r[i] += tmp_r[i] * gr;
-                    }
-                }
-            }
-            for i in 0..len {
-                out_l[i] = out_l[i].clamp(-0.995, 0.995);
-                out_r[i] = out_r[i].clamp(-0.995, 0.995);
-            }
+        match KLANK_SOLO.get_mut() {
+            Some(player) => player.render(kit, out_l, out_r),
+            None => kit.render(out_l, out_r),
         }
+        let active = kit.active_slot.min(KLANK_SLOTS - 1);
 
         let tel = KLANK_TELEMETRY.get_mut();
         if let Some(eng) = kit.slots[active].engine.as_ref() {
@@ -524,6 +397,50 @@ pub extern "C" fn klank_out_l_ptr() -> *const f32 {
 #[no_mangle]
 pub extern "C" fn klank_out_r_ptr() -> *const f32 {
     OUT_R.as_ptr() as *const f32
+}
+
+#[no_mangle]
+pub extern "C" fn klank_solo_count() -> u32 {
+    solos().len() as u32
+}
+
+/// Write solo `idx` as JSON (names, kit, hits, setting moves, captions) and return its length;
+/// read it from [`klank_solo_json_ptr`].
+#[no_mangle]
+pub extern "C" fn klank_solo_json(idx: u32) -> u32 {
+    let Some((_, _, make)) = solos().get(idx as usize) else { return 0 };
+    let text = unsafe { KLANK_SCORE.get_mut() };
+    *text = make().json();
+    text.len() as u32
+}
+
+#[no_mangle]
+pub extern "C" fn klank_solo_json_ptr() -> *const u8 {
+    unsafe { KLANK_SCORE.get_mut() }.as_ptr()
+}
+
+/// Load the solo's kit into the eight slots and play it from the next block on.
+#[no_mangle]
+pub extern "C" fn klank_solo_start(idx: u32) {
+    let Some((_, _, make)) = solos().get(idx as usize) else { return };
+    unsafe {
+        let kit = KLANK_KIT.get_mut();
+        *KLANK_SOLO.get_mut() = Some(SoloPlayer::start(make(), kit));
+    }
+}
+
+/// Stop the solo; what is ringing rings out. The kit stays loaded.
+#[no_mangle]
+pub extern "C" fn klank_solo_stop() {
+    unsafe {
+        KLANK_SOLO.get_mut().take();
+    }
+}
+
+/// Seconds into the running solo, or -1.
+#[no_mangle]
+pub extern "C" fn klank_solo_position() -> f64 {
+    unsafe { KLANK_SOLO.get_mut() }.as_ref().map_or(-1.0, |p| if p.done() { -1.0 } else { p.seconds() })
 }
 
 // Compatibility aliases shared with PMS Studio's multi-instrument WASM host.
