@@ -11,6 +11,7 @@ pub mod dsp;
 pub mod instrument;
 pub mod kit;
 pub mod klank;
+mod tuned;
 pub mod drum_room;
 pub mod solo;
 pub mod wear;

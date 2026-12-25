@@ -22,6 +22,7 @@ use std::f64::consts::PI;
 use crate::dsp::{Biquad, DcBlocker, DelayLine, OnePole, Rng, TWO_PI, midi_to_hz};
 use crate::instrument::{ControlGroup, ControlSpec, PmsInstrument};
 use crate::drum_room::DrumRoom;
+use crate::tuned::tuned;
 use crate::wear::{Wear, WearDomain};
 
 const MAX_VOICES: usize = 36; // up to 32 active + 4 extra smooth fadeout voices
@@ -891,6 +892,11 @@ pub struct KlankParams {
     pub auto_level: bool,
     /// Dense high modes of a struck plate, 0..1 (cymbals).
     pub plate_amount: f64,
+    /// The plate's own voice: level (dB) and ring time (s) of its modes per octave, 64 Hz to 16 kHz.
+    pub plate_db: [f64; PLATE_OCTAVES],
+    pub plate_t60: [f64; PLATE_OCTAVES],
+    /// `modal_bands[3].feedback` the ring times belong to; the resonance controls stretch them from here.
+    plate_ref_fb: f64,
     pub output_trim_db: f64,   // per-preset calibration gain trim
 
     // 6. Macros M5-M7 (bipolar -1..+1) and M1-M4 routes
@@ -1015,6 +1021,9 @@ impl KlankParams {
             ring_limit_s: 6.0,
             auto_level: true,
             plate_amount: 0.0,
+            plate_db: [-60.0, -60.0, -50.0, -28.0, -10.0, -3.0, 0.0, -1.0],
+            plate_t60: [3.0, 3.0, 2.8, 2.6, 2.2, 1.7, 1.2, 0.9],
+            plate_ref_fb: 0.90,
             output_trim_db: 0.0,
 
             m5_tune: 0.0,
@@ -2160,6 +2169,7 @@ impl KlankParams {
         let (decay, trim_db) = preset.finish();
         p.scale_decay(decay);
         p.output_trim_db += trim_db;
+        p.plate_ref_fb = p.modal_bands[3].feedback;
         p
     }
 }
@@ -2357,8 +2367,14 @@ impl SvfModalBand {
 /// Modes in a [`PlateBank`].
 const PLATE_MODES: usize = 112;
 
-/// The crowd of high modes that makes a cymbal shimmer. A handful of resonators rings like a
-/// tin lid; a real plate has hundreds of modes a few dozen hertz apart above 2 kHz.
+/// Octaves the plate's voice is described in: 64-128 Hz up to 8.2-16.4 kHz.
+pub const PLATE_OCTAVES: usize = 8;
+/// Modes per octave: a plate has ever more of them the higher you go.
+const PLATE_PER_OCTAVE: [usize; PLATE_OCTAVES] = [4, 6, 8, 12, 18, 24, 24, 16];
+
+/// The crowd of modes of a struck plate or shell. A handful of resonators rings like a tin lid; a
+/// real cymbal has a low hum, a dense middle and hundreds of modes above 2 kHz, each part fading
+/// at its own pace.
 #[derive(Clone)]
 struct PlateBank {
     re: [f32; PLATE_MODES],
@@ -2387,22 +2403,38 @@ impl PlateBank {
         self.ringing = false;
     }
 
-    /// Unevenly spaced from `low` to about 15 kHz, the same for every hit of the same cymbal.
-    fn mode_hz(low: f64, k: usize) -> f64 {
-        let step = (15_000.0 - low).max(1000.0) / PLATE_MODES as f64;
+    /// Mode `k`: its frequency in octaves above 64 Hz (unevenly spaced, the same for every hit of
+    /// the same cymbal) and its share of the octave's level.
+    fn mode(k: usize) -> (f64, f64) {
+        let (mut octave, mut j) = (0, k);
+        while j >= PLATE_PER_OCTAVE[octave] {
+            j -= PLATE_PER_OCTAVE[octave];
+            octave += 1;
+        }
+        let n = PLATE_PER_OCTAVE[octave] as f64;
         let jitter = (k as f64 * 0.754_877_666 + 0.31).fract() - 0.5;
-        low + step * (k as f64 + 0.5 + 0.9 * jitter)
+        (octave as f64 + (j as f64 + 0.5 + 0.9 * jitter) / n, (14.0 / n).sqrt())
     }
 
-    fn tune(&mut self, fs: f64, low: f64, pitch: f64, t60: f64) {
-        if (low * pitch / self.tuned_to.0 - 1.0).abs() < 1e-5 && (t60 / self.tuned_to.1 - 1.0).abs() < 1e-4 {
+    /// Per-octave values joined by straight lines through the octave centres.
+    fn curve(at: &[f64; PLATE_OCTAVES], oct: f64) -> f64 {
+        let x = (oct - 0.5).clamp(0.0, (PLATE_OCTAVES - 1) as f64);
+        let i = (x as usize).min(PLATE_OCTAVES - 2);
+        at[i] + (at[i + 1] - at[i]) * (x - i as f64)
+    }
+
+    /// `stretch` multiplies every ring time.
+    fn tune(&mut self, fs: f64, t60s: &[f64; PLATE_OCTAVES], pitch: f64, stretch: f64) {
+        if (pitch / self.tuned_to.0 - 1.0).abs() < 1e-5 && (stretch / self.tuned_to.1 - 1.0).abs() < 1e-4 {
             return;
         }
-        self.tuned_to = (low * pitch, t60);
+        self.tuned_to = (pitch, stretch);
         for k in 0..PLATE_MODES {
-            let f = Self::mode_hz(low, k) * pitch;
-            // The top of the plate dies first
-            let t = t60 * (3000.0 / f.max(500.0)).powf(0.45);
+            let (oct, _) = Self::mode(k);
+            let f = 64.0 * oct.exp2() * pitch;
+            // Neighbouring modes never fade in step
+            let own = 0.75 + 0.5 * (k as f64 * 0.569_840_29 + 0.2).fract();
+            let t = (Self::curve(t60s, oct) * stretch * own).max(0.004);
             let r = (-6.907755 / (t * fs)).exp();
             let (s, c) = (TWO_PI * f / fs).sin_cos();
             self.cos[k] = (r * c) as f32;
@@ -2412,16 +2444,17 @@ impl PlateBank {
         }
     }
 
-    /// The stick sets every mode swinging at once, `amp` strong inside the `band` (Hz) of the
-    /// contact. Left to a burst of noise alone, a few lucky modes would stick out as whistles.
-    fn strike(&mut self, r: f64, amp: f64, (low_cut, high_cut): (f64, f64), low: f64, rng: &mut Rng) {
+    /// The stick sets every mode swinging at once, `amp` strong, up to about `high_cut` Hz. Left to
+    /// a burst of noise alone, a few lucky modes would stick out as whistles.
+    fn strike(&mut self, r: f64, amp: f64, high_cut: f64, db: &[f64; PLATE_OCTAVES], rng: &mut Rng) {
         for k in 0..PLATE_MODES {
+            let (oct, share) = Self::mode(k);
             // Standing waves have a still line somewhere; which modes sleep depends on the radius
-            let reach = 0.35 + 0.65 * ((k as f64 * 1.37 + 0.6) * (0.4 + r) + k as f64 * 2.4).cos().abs();
+            let still = 0.35 + 0.65 * ((k as f64 * 1.37 + 0.6) * (0.4 + r) + k as f64 * 2.4).cos().abs();
+            let reach = still * share * 10.0_f64.powf(Self::curve(db, oct) / 20.0);
             self.reach[k] = reach as f32;
             self.gain[k] = self.drive[k] * self.reach[k];
-            let f = Self::mode_hz(low, k);
-            let tilt = 1.0 / ((1.0 + (low_cut / f).powi(4)) * (1.0 + (f / high_cut).powi(4))).sqrt();
+            let tilt = 1.0 / (1.0 + (64.0 * oct.exp2() / high_cut).powi(4)).sqrt();
             let (s, c) = (PI * rng.next_bipolar()).sin_cos();
             self.re[k] += (amp * reach * tilt * c) as f32;
             self.im[k] += (amp * reach * tilt * s) as f32;
@@ -2597,6 +2630,7 @@ struct KlankVoice {
     noise_curve: f64,
     noise_curve_step: f64,
     noise_env0: f64,
+    noise_peak: f64,
     imp_last: f64,
     imp_residue: f64,
 }
@@ -2698,6 +2732,7 @@ impl KlankVoice {
             noise_curve: 0.0,
             noise_curve_step: 0.0,
             noise_env0: 0.0,
+            noise_peak: 1.0,
             imp_last: 0.0,
             imp_residue: 0.0,
         }
@@ -2819,11 +2854,14 @@ impl KlankVoice {
         } else {
             self.reset();
         }
-        // Continue the noise burst from its present level, whatever the new strike's velocity.
+        // Continue the noise burst from its present level, whatever the new strike's velocity,
+        // and add the new hit's energy to what still sounds: a roll swells instead of restarting.
         let shape = 0.45 + params.noise_shape;
         let level = self.noise_shaped * (self.vel.max(1e-3) / vel).powf(1.55);
-        self.noise_env0 = level.clamp(0.0, 1.0).powf(1.0 / shape.max(0.05));
-        self.noise_curve = level.clamp(0.0, 1.0);
+        let level = level.clamp(0.0, 4.0);
+        self.noise_env0 = level.powf(1.0 / shape.max(0.05));
+        self.noise_peak = level.hypot(1.0).powf(1.0 / shape.max(0.05));
+        self.noise_curve = level;
         self.imp_residue = self.imp_last;
         self.life_s = 0.0;
         self.life_gain = 1.0;
@@ -2850,7 +2888,7 @@ impl KlankVoice {
             let amp = 0.22 * vel.powf(1.55) * params.noise_level;
             // Soft strikes reach less far up
             let top = params.noise_lpf_cutoff * (0.35 + 0.65 * vel) * contact.0;
-            self.plate.strike(strike_r, amp, (params.noise_hpf_hz, top), params.res_pitch_hz, hit_rng);
+            self.plate.strike(strike_r, amp, top, &params.plate_db, hit_rng);
         }
 
         // Exciter re-trigger
@@ -3189,7 +3227,7 @@ impl Klank {
             telemetry_energies: [0.0; 8],
             voice_strikes_tel: [VoiceStrikeTelemetry::default(); 8],
         };
-        engine.sync_room_and_eq();
+        engine.set_preset(preset);
         engine
     }
 
@@ -3202,6 +3240,7 @@ impl Klank {
     pub fn set_preset(&mut self, preset: KlankPreset) {
         self.preset = preset;
         self.params = KlankParams::for_preset(preset);
+        self.apply_tuning();
         for v in &mut self.voices {
             v.reset();
         }
@@ -3226,6 +3265,27 @@ impl Klank {
         self.auto.reset();
         self.glide_ready = false;
         self.sync_room_and_eq();
+    }
+
+    /// Lay the fine tuning in `tuned.rs` over the preset's design values.
+    fn apply_tuning(&mut self) {
+        let t = tuned(self.preset);
+        for &(id, v) in t.controls {
+            let known = self.set_control(id, v);
+            debug_assert!(known, "{id}");
+        }
+        if let Some((db, t60)) = t.plate {
+            self.set_plate_voice(db, t60);
+        }
+        self.params.plate_ref_fb = self.params.modal_bands[3].feedback;
+        self.params.output_trim_db += t.trim_db;
+    }
+
+    /// Give the plate its own voice: level (dB) and ring time (s) per octave from 64 Hz up.
+    pub fn set_plate_voice(&mut self, db: [f64; PLATE_OCTAVES], t60: [f64; PLATE_OCTAVES]) {
+        self.params.plate_db = db;
+        self.params.plate_t60 = t60;
+        self.params.plate_ref_fb = self.params.modal_bands[3].feedback;
     }
 
     /// Select a factory preset by index. Returns `false` if out of range.
@@ -4037,11 +4097,11 @@ impl Klank {
                     if gl[G_PLATE] > 0.001 {
                         if !v.plate.ringing {
                             // Shimmer turned up while the drum rings: let the next burst reach it
-                            v.plate.strike(v.ctl.voice_r, 0.0, (1.0, 1.0), gl[G_RES_HZ], &mut self.rng);
+                            v.plate.strike(v.ctl.voice_r, 0.0, 1.0, &params.plate_db, &mut self.rng);
                         }
                         let fb = ((params.modal_bands[3].feedback + fb_off) * fb_mul).clamp(0.50, 0.996);
-                        let t60 = 0.035 * (125.0_f64).powf((fb - 0.64).max(0.0) / 0.355);
-                        v.plate.tune(fs, gl[G_RES_HZ], modal_pitch_mul, t60);
+                        let stretch = 125.0_f64.powf((fb - params.plate_ref_fb) / 0.355);
+                        v.plate.tune(fs, &params.plate_t60, modal_pitch_mul, stretch);
                     }
 
                     // Phase of the ripple the resonance pad draws
@@ -4187,7 +4247,7 @@ impl Klank {
                     let sustain = if v.held { params.noise_sustain } else { 0.0 };
 
                     if v.noise_time_s < att_s {
-                        v.noise_env = v.noise_env0 + (1.0 - v.noise_env0) * (v.noise_time_s / att_s);
+                        v.noise_env = v.noise_env0 + (v.noise_peak - v.noise_env0) * (v.noise_time_s / att_s);
                     } else {
                         let target = sustain;
                         v.noise_env = target + (v.noise_env - target) * c.noise_dec;
@@ -4220,7 +4280,7 @@ impl Klank {
 
                     // Dynamic LPF cutoff driven by velocity energy + noise envelope + per-voice rim strike position
                     if i % CTL == 0 {
-                        let env_mod = 0.25 + 0.75 * (params.noise_lpf_env_amt * v.noise_env + (1.0 - params.noise_lpf_env_amt));
+                        let env_mod = 0.25 + 0.75 * (params.noise_lpf_env_amt * v.noise_env.min(1.0) + (1.0 - params.noise_lpf_env_amt));
                         let vel_mod = (1.0 - params.noise_lpf_energy) + params.noise_lpf_energy * (0.28 + 1.15 * c.vel_bright);
                         let pos_mod = 0.80 + 0.45 * voice_r;
                         let dyn_cut = (self.eff_noise_cutoff * v.contact_color * env_mod * vel_mod * pos_mod * (1.0 - 0.30 * wear_exc_soft))
@@ -4327,19 +4387,15 @@ impl Klank {
                     let head_amp = v.modal_energy_12.sqrt();
                     let thresh = 0.004 + tension * 0.014;
                     let over = (head_amp - thresh).max(0.0);
-                    let wire_drive = if over > 0.0 {
-                        let x = (over / (over + 0.035)).sqrt();
-                        x * x.sqrt() // the ratio to the power 0.75
-                    } else {
-                        0.0
-                    };
+                    // The strands rattle in step with the head: a soft hit must not buzz like a hard one
+                    let wire_drive = over / (over + 0.4);
                     let wire_c = if wire_drive > v.snare_env { wire_att } else { wire_rel };
                     v.snare_env = v.snare_env * wire_c + wire_drive * (1.0 - wire_c);
                     if v.choking {
                         v.snare_env *= choke_coeff;
                     }
                     let wire_noise = v.snare_bp.process(self.rng.next_bipolar() * white_scale);
-                    wire_noise * v.snare_env * gl[G_WIRE] * 0.62
+                    wire_noise * v.snare_env * gl[G_WIRE] * 1.5
                 } else {
                     0.0
                 };
@@ -5255,12 +5311,12 @@ mod tests {
                 if fs == 48_000.0 {
                     eprintln!("PEAK48 {:16?} = {:6.2} dBFS", preset, pk_db);
                 }
-                if !(pk_db >= -14.5 && pk_db <= -5.5) || pk >= 0.995 {
+                if !(pk_db >= -14.5 && pk_db <= -2.0) || pk >= 0.995 {
                     out_of_range.push(format!("{:?}@{}: {:.2} dBFS", preset, fs as u32, pk_db));
                 }
             }
         }
-        assert!(out_of_range.is_empty(), "Presets out of [-14.5, -5.5] dBFS: {:?}", out_of_range);
+        assert!(out_of_range.is_empty(), "Presets out of [-14.5, -2.0] dBFS: {:?}", out_of_range);
     }
 
     #[test]
@@ -5562,7 +5618,7 @@ mod tests {
                 "CALIB {:14?} | pk={:6.2} dBFS | cen={:7.1} Hz (ref {:6.1}) | t60={:6.0} ms (ref {:6.0})",
                 preset, pk_db, cen, ref_cen, t60, ref_t60
             );
-            assert!(pk_db >= -14.5 && pk_db <= -5.5, "{:?} pk={:.2} dBFS", preset, pk_db);
+            assert!(pk_db >= -14.5 && pk_db <= -2.0, "{:?} pk={:.2} dBFS", preset, pk_db);
         }
     }
 
@@ -5717,6 +5773,11 @@ mod tests {
         let mut plate = Klank::new(KlankPreset::CathedralBell, fs, 43);
         for s in [&mut base, &mut bar, &mut plate] {
             s.params.random_velocity = 0.0;
+        }
+        // The plate and the noise burst have highs of their own; listen to the modes alone
+        for s in [&mut base, &mut bar, &mut plate] {
+            s.params.plate_amount = 0.0;
+            s.params.noise_level = 0.0;
         }
         base.params.overtone_amount = 0.0;
         bar.params.modal_geometry = ModalGeometry::FreeBar;

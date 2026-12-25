@@ -402,13 +402,13 @@
       (p) => clamp((getParam(p, 'impFmSeed', 104) - 101) / 19, 0, 1),
       (p, n) => { ensurePatchShape(p); p.params.impFmSeed = clamp(Math.round(101 + clamp(n, 0, 1) * 19), 101, 120); }
     ),
-    ctrl(53, 'imp_taps_gain', 'Impulse Taps Gain', 'exciter', 'impTapsGain', { min: 0, max: 1, bipolar: true },
+    ctrl(53, 'imp_taps_gain', 'Impulse Taps Gain', 'exciter', 'impTapsGain', { min: -1, max: 1, bipolar: true },
       (p) => clamp(0.5 + 0.5 * clamp(getParam(p, 'impTapsGain', 0.35), -1, 1), 0, 1),
-      (p, n) => { ensurePatchShape(p); p.params.impTapsGain = Math.abs(clamp(n, 0, 1) * 2 - 1); }
+      (p, n) => { ensurePatchShape(p); p.params.impTapsGain = clamp(n, 0, 1) * 2 - 1; }
     ),
-    ctrl(54, 'imp_taps_spread', 'Impulse Taps Spread', 'exciter', 'impTapsSpread', { min: 0, max: 1, bipolar: true },
+    ctrl(54, 'imp_taps_spread', 'Impulse Taps Spread', 'exciter', 'impTapsSpread', { min: -1, max: 1, bipolar: true },
       (p) => clamp(0.5 + 0.5 * clamp(getParam(p, 'impTapsSpread', 0.28), -1, 1), 0, 1),
-      (p, n) => { ensurePatchShape(p); p.params.impTapsSpread = Math.abs(clamp(n, 0, 1) * 2 - 1); }
+      (p, n) => { ensurePatchShape(p); p.params.impTapsSpread = clamp(n, 0, 1) * 2 - 1; }
     ),
     ctrl(55, 'imp_mid_lows', 'Impulse Mid-Lows', 'exciter', 'impMidLows', { min: 0, max: 16, unit: 'dB' },
       (p) => clamp(getParam(p, 'impMidLows', 3.5) / 16, 0, 1),
@@ -478,9 +478,9 @@
       (p) => clamp((getParam(p, 'resHarmRatio', 1.5) - 0.3) / 2.7, 0, 1),
       (p, n) => { ensurePatchShape(p); p.params.resHarmRatio = 0.3 + clamp(n, 0, 1) * 2.7; }
     ),
-    ctrl(71, 'harm_mix', 'Harmonic Mix', 'resonator', 'resHarmMix', { min: 0, max: 1, bipolar: true },
+    ctrl(71, 'harm_mix', 'Harmonic Mix', 'resonator', 'resHarmMix', { min: -1, max: 1, bipolar: true },
       (p) => clamp(0.5 + 0.5 * clamp(getParam(p, 'resHarmMix', 0.34), -1, 1), 0, 1),
-      (p, n) => { ensurePatchShape(p); p.params.resHarmMix = Math.abs(clamp(n, 0, 1) * 2 - 1); }
+      (p, n) => { ensurePatchShape(p); p.params.resHarmMix = clamp(n, 0, 1) * 2 - 1; }
     ),
     ctrl(72, 'm1_pitch_ratio', 'Matrix 1 Pitch Ratio', 'resonator', 'resMat1Ratio', { min: 0.3, max: 3.0 },
       (p) => clamp((getParam(p, 'resMat1Ratio', 1.24) - 0.3) / 2.7, 0, 1),
