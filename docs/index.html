@@ -2503,8 +2503,8 @@ html, body {
     impPitch:      { min: 35, max: 1400, def: 185, fmt: v => `${Math.round(v)} Hz` },
     impFmAmount:   { min: 0, max: 1, def: 0.18, fmt: v => `${Math.round(v * 100)}%` },
     impFmSeed:     { min: 101, max: 120, def: 104, step: 1, fmt: v => `${Math.round(v)}` },
-    impTapsGain:   { min: 0, max: 1, def: 0.35, fmt: v => v.toFixed(2) },
-    impTapsSpread: { min: 0, max: 1, def: 0.28, fmt: v => `${Math.round(v * 40)}ms` },
+    impTapsGain:   { min: -1, max: 1, def: 0.35, bipolar: true, fmt: v => v.toFixed(2) },
+    impTapsSpread: { min: -1, max: 1, def: 0.28, bipolar: true, fmt: v => `${Math.round(v * 40)}ms` },
     impMidLows:    { min: 0, max: 16, def: 3.5, fmt: v => `${v.toFixed(1)} dB` },
     impShape:      { min: 0, max: 1, def: 0.32, fmt: v => v.toFixed(2) },
     // Noise
@@ -2535,7 +2535,7 @@ html, body {
     resMainLp:     { min: 400, max: 18000, def: 7800, log: true, fmt: v => v >= 1000 ? `${(v/1000).toFixed(1)}k` : `${Math.round(v)}` },
     resMainHp:     { min: 20, max: 2400, def: 65, log: true, fmt: v => `${Math.round(v)}Hz` },
     resHarmRatio:  { min: 0.3, max: 3.0, def: 1.5, fmt: v => `${v.toFixed(2)}x` },
-    resHarmMix:    { min: 0, max: 1, def: 0.34, fmt: v => `${Math.round(v * 100)}%` },
+    resHarmMix:    { min: -1, max: 1, def: 0.34, bipolar: true, fmt: v => `${Math.round(v * 100)}%` },
     resMat1Ratio:  { min: 0.3, max: 3.0, def: 1.24, fmt: v => `${v.toFixed(2)}x` },
     resMat1Rot:    { min: 0, max: Math.PI, def: 0.95, fmt: v => `${(v / Math.PI).toFixed(2)}π` },
     resMat2Ratio:  { min: 0.3, max: 3.0, def: 1.82, fmt: v => `${v.toFixed(2)}x` },
@@ -3734,8 +3734,8 @@ html, body {
 
       const taps = patch.impulseMode === 'MultiImp' ? 4 : 1;
       for (let tIdx = 0; tIdx < taps; tIdx++) {
-        const tapT = impStart + tIdx * (0.006 + p.impTapsSpread * 0.022);
-        const tapAmp = tIdx === 0 ? 1.0 : p.impTapsGain * Math.pow(0.76, tIdx);
+        const tapT = impStart + tIdx * (0.006 + Math.abs(p.impTapsSpread) * 0.022);
+        const tapAmp = tIdx === 0 ? 1.0 : Math.abs(p.impTapsGain) * Math.pow(0.76, tIdx);
         if (tapAmp < 0.02) continue;
 
         const osc = ctx.createOscillator();
@@ -3934,7 +3934,7 @@ html, body {
         const det = p.resDiffDetune * 0.045;
         const ratios = [
           { r: 1.0, amp: 0.42 },
-          { r: p.resHarmRatio, amp: this.getModParam('resHarmMix', vel, patch) * 0.36 },
+          { r: p.resHarmRatio, amp: Math.abs(this.getModParam('resHarmMix', vel, patch)) * 0.36 },
           { r: p.resMat1Ratio * (1 + Math.sin(rot1) * 0.08), amp: 0.24 * Math.cos(rot1 * 0.35) },
           { r: p.resMat2Ratio * (1 + Math.cos(rot2) * 0.08), amp: 0.20 * (0.4 + Math.sin(rot2) * 0.5) },
           { r: p.resCombRatio * (1 + det), amp: this.getModParam('resCombAmt', vel, patch) * 0.28 },
