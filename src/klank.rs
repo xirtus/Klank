@@ -3049,6 +3049,8 @@ struct AutoLevel {
     since: usize,
     listening: bool,
     corr_db: f64,
+    /// How far this drum normally sits from [`HIT_LUFS`]: a ride is meant to be quieter than a snare.
+    home_db: f64,
 }
 
 impl AutoLevel {
@@ -3069,6 +3071,7 @@ impl AutoLevel {
             since: 0,
             listening: false,
             corr_db: 0.0,
+            home_db: 0.0,
         }
     }
 
@@ -3092,7 +3095,7 @@ impl AutoLevel {
         }
         self.listening = false;
         // The velocity curve of the engine: gain ~ v^1.55.
-        let want = HIT_LUFS + 31.0 * (self.vel / (112.0 / 127.0)).log10();
+        let want = HIT_LUFS + self.home_db + 31.0 * (self.vel / (112.0 / 127.0)).log10();
         let miss = want - (10.0 * self.peak.max(1e-12).log10() - 0.691);
         let needed = miss - miss.clamp(-Self::DEAD_DB, Self::DEAD_DB);
         self.corr_db = needed.clamp(-Self::MAX_DB, Self::MAX_DB);
@@ -3386,6 +3389,7 @@ impl Klank {
         }
         self.params.plate_ref_fb = self.params.modal_bands[3].feedback;
         self.params.output_trim_db += t.trim_db;
+        self.auto.home_db = 0.0;
         if self.preset.is_natural() {
             self.lay_natural();
         }
@@ -3404,11 +3408,18 @@ impl Klank {
         p.strike_position = NATURAL_SPOT;
         p.kb_track_amount = 0.0;
         p.output_trim_db = match self.preset {
-            KlankPreset::NaturalSnare => 2.0,
-            KlankPreset::NaturalHiHat => 8.5,
-            KlankPreset::NaturalOpenHat => 7.0,
-            KlankPreset::NaturalCrash => 8.5,
-            _ => 7.0,
+            KlankPreset::NaturalSnare => 1.5,
+            KlankPreset::NaturalHiHat => 9.0,
+            KlankPreset::NaturalOpenHat => 6.5,
+            KlankPreset::NaturalCrash => 9.0,
+            _ => 9.0,
+        };
+        self.auto.home_db = match self.preset {
+            KlankPreset::NaturalSnare => -0.5,
+            KlankPreset::NaturalOpenHat => -1.5,
+            KlankPreset::NaturalHiHat => -6.0,
+            KlankPreset::NaturalCrash => -5.8,
+            _ => -9.3,
         };
         let home_hz = p.res_pitch_hz;
         if let Some(n) = &mut self.natural {
@@ -6163,6 +6174,21 @@ mod tests {
         }
         let part = &l[(a * 48_000.0) as usize..(b * 48_000.0) as usize];
         10.0 * (part.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / part.len() as f64 + 1e-20).log10()
+    }
+
+    #[test]
+    fn auto_level_leaves_natural_drums_alone() {
+        for preset in KlankPreset::ALL.into_iter().filter(|p| p.is_natural()) {
+            for vel in [30, 64, 100, 127] {
+                let mut k = Klank::new(preset, 48_000.0, 5);
+                k.note_on(60, vel);
+                let (mut l, mut r) = ([0.0_f32; 9_600], [0.0_f32; 9_600]);
+                k.render_stereo(&mut l, &mut r);
+                let miss = 10.0 * k.auto.peak.log10() - 0.691 - HIT_LUFS - 31.0 * (k.auto.vel / (112.0 / 127.0)).log10() - k.auto.home_db;
+                assert!(miss.abs() < 4.0, "{preset:?} at {vel} sits {miss:.1} dB from its home level");
+                assert_eq!(k.auto.corr_db, 0.0);
+            }
+        }
     }
 
     #[test]
